@@ -20,6 +20,9 @@ import (
 const MaxBytes = 20 << 20
 const Port = 47831
 
+// ErrNoFile distinguishes absent file data from an invalid file selection.
+var ErrNoFile = errors.New("no copied file")
+
 type Clipboard interface {
 	SetText(string) error
 	Text() (string, error)
@@ -93,6 +96,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	out := map[string]any{"ok": true}
 	var e error
+	var copiedPath string
+	automatic := op == "receive"
+	if automatic {
+		copiedPath, e = s.Clip.File()
+		if errors.Is(e, ErrNoFile) {
+			op, e = "receive-text", nil
+			out["kind"] = "text"
+		} else {
+			op = "receive-file"
+			out["kind"] = "file"
+		}
+	}
 	switch op {
 	case "ping":
 		out["message"] = "NativeDrop conectado"
@@ -139,8 +154,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out["message"] = "Archivo listo para Ctrl+V en el Explorador"
 	case "receive-file":
-		var p string
-		p, e = s.Clip.File()
+		p := copiedPath
+		if !automatic {
+			p, e = s.Clip.File()
+		}
 		if e != nil {
 			break
 		}
@@ -175,7 +192,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e != nil {
-		fail(422, "No se pudo completar la operación. Revisa el portapapeles y el límite de 20 MiB.")
+		if automatic {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "kind": "error", "message": "Copia texto o un archivo individual de hasta 20 MiB en Windows."})
+		} else {
+			fail(422, "No se pudo completar la operación. Revisa el portapapeles y el límite de 20 MiB.")
+		}
 		return
 	}
 	_ = json.NewEncoder(w).Encode(out)

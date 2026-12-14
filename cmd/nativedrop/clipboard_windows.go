@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"nativedrop/internal/bridge"
 	"runtime"
 	"syscall"
 	"time"
@@ -123,7 +124,7 @@ func (winClip) File() (p string, e error) {
 	e = withClip(func() error {
 		h, _, _ := get.Call(15)
 		if h == 0 {
-			return errors.New("no copied file")
+			return bridge.ErrNoFile
 		}
 		n, _, _ := drag.Call(h, 0xffffffff, 0, 0)
 		if n != 1 {

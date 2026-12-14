@@ -17,9 +17,9 @@ Screenshots use demonstration credentials, not a live pairing code.
 
 1. Open `NativeDrop.exe` on Windows and select **Comenzar** if prompted. Allow access to private networks if Windows Firewall asks.
 2. Import the signed NativeDrop shortcut on your iPhone.
-3. Connect both devices to the same private network. Run the shortcut, select **Vincular PC**, and scan the QR code in the Windows app.
+3. Connect both devices to the same private network. Run the shortcut for the first time and scan the QR code in the Windows app.
 4. If iOS requests SSH identity verification, compare it using **Verificar identidad** before accepting.
-5. Copy text or a single file and choose the corresponding send or receive action in the shortcut.
+5. Copy text, a link or a single file and choose **Enviar** or **Recibir**. NativeDrop selects the supported content type automatically. Pairing is remembered; to pair again, remove NativeDrop-pair-v4.json in the Shortcuts folder in Files.
 
 No separate SSH server, certificate installation, account or cloud relay is required. Closing the setup window leaves the receiver running. **Iniciar con Windows** enables optional startup; **Detener** stops the receiver and revokes the current pairing.
 

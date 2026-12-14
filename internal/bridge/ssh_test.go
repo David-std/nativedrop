@@ -55,9 +55,15 @@ func TestRestrictedSSH(t *testing.T) {
 	if got := call("nd-receive-text", "")["text"]; got != "Hola ñ 🌎\nNativeDrop" {
 		t.Fatal(got)
 	}
+	if got := call("nd-receive", ""); got["kind"] != "text" || got["text"] != "Hola ñ 🌎\nNativeDrop" {
+		t.Fatal(got)
+	}
 	data := base64.StdEncoding.EncodeToString([]byte{0, 1, 2, 255})
 	call("nd-send-file", "demo.bin\n"+data)
 	if got := call("nd-receive-file", "")["data"]; got != data {
+		t.Fatal(got)
+	}
+	if got := call("nd-receive", ""); got["kind"] != "file" || got["data"] != data {
 		t.Fatal(got)
 	}
 	if _, e = SSHCall(context.Background(), addr, "wrong", key.PublicKey(), "nd-ping", nil); e == nil {

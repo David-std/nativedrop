@@ -170,9 +170,9 @@ func render(dc uintptr) {
 	}
 	gdi.NewProc("DeleteObject").Call(b)
 	label(dc, 268, 110, 264, 24, "En tu iPhone", 16, 600, navy)
-	label(dc, 268, 142, 264, 20, "1. Abre el atajo NativeDrop.", 13, 400, navy)
-	label(dc, 268, 170, 264, 20, "2. Selecciona Vincular PC.", 13, 400, navy)
-	label(dc, 268, 198, 264, 38, "3. Escanea el código y confirma si iOS te pide verificar el equipo.", 13, 400, navy)
+	label(dc, 268, 142, 264, 20, "1. Abre NativeDrop por primera vez.", 13, 400, navy)
+	label(dc, 268, 170, 264, 20, "2. Escanea el código de esta ventana.", 13, 400, navy)
+	label(dc, 268, 198, 264, 38, "3. Confirma la identidad si iOS lo pide.", 13, 400, navy)
 	label(dc, 268, 244, 264, 20, "No compartas el código QR.", 12, 400, muted)
 
 }

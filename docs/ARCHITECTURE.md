@@ -14,7 +14,8 @@ SSH authentication uses the fixed NativeDrop user and the generated pairing secr
 |---|---|---|
 | nd-ping | None | JSON connection result |
 | nd-send-text | UTF-8 text on stdin | JSON result |
-| nd-receive-text | None | JSON text |
+| nd-receive | None | JSON kind (text, file or error) and content |
+| nd-receive-text | None | JSON text (legacy client) |
 | nd-send-file | Filename, newline, Base64 data | JSON result |
 | nd-receive-file | None | JSON filename and Base64 data |
 | nd-stop | None; loopback only | JSON result |
@@ -25,4 +26,4 @@ Windows stores its ECDSA host key and pairing secret in user-scoped DPAPI files 
 
 ## Distribution
 
-The Go executable and generated Apple Shortcut are independent release artifacts in dist/. The shortcut requires Apple signing on macOS. No executable or shortcut binary is tracked in Git. The preview modes use fictional pairing data and do not start the receiver.
+The Go executable and generated Apple Shortcut are independent release artifacts in dist/. The shortcut requires Apple signing on macOS. The executable is not tracked in Git. ios/NativeDrop.shortcut is a generated copy for testing, not signed. The preview modes use fictional pairing data and do not start the receiver.

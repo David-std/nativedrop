@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- Automatic first-run QR pairing and a two-action Enviar/Recibir menu.
+- Corrected the Shortcut Match Text input and validate the original host and pairing key before invoking SSH.
+- Added automatic receive selection, preserving individual file contents and text.
+- Updated the Windows pairing instructions and automated protocol tests.
+
 ## v0.3.0-alpha
 - Replaced the TLS certificate onboarding with restricted SSH and QR pairing.
 - Integrated the SSH receiver into the Windows executable; no system SSH server required.

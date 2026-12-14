@@ -12,10 +12,15 @@ import (
 
 type fakeClip struct{ text, file string }
 
-func (c *fakeClip) SetText(s string) error { c.text = s; return nil }
+func (c *fakeClip) SetText(s string) error { c.text, c.file = s, ""; return nil }
 func (c *fakeClip) Text() (string, error)  { return c.text, nil }
-func (c *fakeClip) SetFile(s string) error { c.file = s; return nil }
-func (c *fakeClip) File() (string, error)  { return c.file, nil }
+func (c *fakeClip) SetFile(s string) error { c.file, c.text = s, ""; return nil }
+func (c *fakeClip) File() (string, error) {
+	if c.file == "" {
+		return "", ErrNoFile
+	}
+	return c.file, nil
+}
 func TestTransfer(t *testing.T) {
 	c := &fakeClip{}
 	s := &Server{Token: "secret", Dir: t.TempDir(), Clip: c, Allow: func(net.IP) bool { return true }}
@@ -37,6 +42,9 @@ func TestTransfer(t *testing.T) {
 	if got := call("receive-text", "", 200)["text"]; got != "Hola ñ 🌎" {
 		t.Fatal(got)
 	}
+	if got := call("receive", "", 200); got["kind"] != "text" || got["text"] != c.text {
+		t.Fatal(got)
+	}
 	data := []byte{0, 1, 2, 255}
 	encoded := base64.StdEncoding.EncodeToString(data)
 	call("send-file", `{"name":"prueba.pdf","data":"`+encoded+`"}`, 200)
@@ -47,6 +55,13 @@ func TestTransfer(t *testing.T) {
 	out := call("receive-file", "", 200)
 	if out["name"] != "prueba.pdf" || out["data"] != encoded {
 		t.Fatal(out)
+	}
+	if got := call("receive", "", 200); got["kind"] != "file" || got["data"] != encoded {
+		t.Fatal(got)
+	}
+	c.file, c.text = "", ""
+	if got := call("receive", "", 200); got["kind"] != "error" || got["ok"] != false {
+		t.Fatal(got)
 	}
 	call("send-file", `{"name":"../bad","data":"AA=="}`, 422)
 	call("send-file", `{"name":"CON.txt","data":"AA=="}`, 422)

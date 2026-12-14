@@ -86,7 +86,7 @@ func (s *SSHServer) connection(c net.Conn) {
 				}
 				op := strings.TrimSpace(m.Command)
 				switch op {
-				case "nd-ping", "nd-send-text", "nd-receive-text", "nd-send-file", "nd-receive-file":
+				case "nd-ping", "nd-send-text", "nd-receive-text", "nd-send-file", "nd-receive-file", "nd-receive":
 				case "nd-stop":
 					host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
 					if !net.ParseIP(host).IsLoopback() {

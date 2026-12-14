@@ -4,10 +4,12 @@ __pycache__/
 *.pyc
 *.exe
 *.shortcut
+!/ios/NativeDrop.shortcut
 *.dpapi
 *.pem
 *.key
 NativeDrop-pair*.txt
+NativeDrop-pair*.json
 NativeDrop-Trust.cer
 startup.log
 Thumbs.db
