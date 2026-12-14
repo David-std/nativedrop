@@ -22,6 +22,8 @@ const Port = 47831
 
 // ErrNoFile distinguishes absent file data from an invalid file selection.
 var ErrNoFile = errors.New("no copied file")
+var ErrNoImage = errors.New("no copied image")
+var ErrMultipleFiles = errors.New("copy exactly one file")
 
 type Clipboard interface {
 	SetText(string) error

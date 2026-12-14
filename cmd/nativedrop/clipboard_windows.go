@@ -4,7 +4,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"nativedrop/internal/bridge"
 	"runtime"
 	"syscall"
@@ -128,7 +127,7 @@ func (winClip) File() (p string, e error) {
 		}
 		n, _, _ := drag.Call(h, 0xffffffff, 0, 0)
 		if n != 1 {
-			return fmt.Errorf("copy exactly one file")
+			return bridge.ErrMultipleFiles
 		}
 		l, _, _ := drag.Call(h, 0, 0, 0)
 		if l == 0 || l > 32767 {

@@ -10,6 +10,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"net"
 	"os"
 	"path/filepath"
@@ -53,6 +58,22 @@ func TestBinaryCommands(t *testing.T) {
 	}
 }
 
+type imageFakeClipboard struct {
+	fakeClip
+	imageData []byte
+	imageErr  error
+}
+
+func (c *imageFakeClipboard) Image() ([]byte, error) {
+	if c.imageErr != nil {
+		return nil, c.imageErr
+	}
+	if len(c.imageData) == 0 {
+		return nil, ErrNoImage
+	}
+	return c.imageData, nil
+}
+
 func TestBinaryTransfer(t *testing.T) {
 	priv, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if e != nil {
@@ -62,7 +83,7 @@ func TestBinaryTransfer(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	clip := &fakeClip{}
+	clip := &imageFakeClipboard{}
 	handler := &Server{Token: "test-only-token", Dir: t.TempDir(), Clip: clip, Allow: func(ip net.IP) bool { return ip.IsLoopback() }}
 	listener, e := net.Listen("tcp4", "127.0.0.1:0")
 	if e != nil {
@@ -154,6 +175,76 @@ func TestBinaryTransfer(t *testing.T) {
 	if e = json.Unmarshal(out, &info); e != nil || info["kind"] != "text" || info["text"] != "hola" {
 		t.Fatal(info, e)
 	}
+	// A real PNG from a native clipboard is preferred to text.
+	var pngData bytes.Buffer
+	im := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	im.SetNRGBA(1, 1, color.NRGBA{R: 12, G: 34, B: 56, A: 78})
+	if e = png.Encode(&pngData, im); e != nil {
+		t.Fatal(e)
+	}
+	clip.imageData = pngData.Bytes()
+	out, e = invoke("nd-receive-info", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	info = map[string]any{}
+	if e = json.Unmarshal(out, &info); e != nil || info["kind"] != "file" || info["name"] != "Imagen.png" || info["sha256"] != digest(clip.imageData) || info["size"] != float64(len(clip.imageData)) {
+		t.Fatal(info, e)
+	}
+	data, e := invoke("nd-download "+digest(clip.imageData), nil)
+	if e != nil || !bytes.Equal(data, clip.imageData) {
+		t.Fatal("image download differs", e)
+	}
+	if _, e = invoke("nd-download "+strings.Repeat("0", 64), nil); e == nil {
+		t.Fatal("wrong image digest accepted")
+	}
+	// If the clipboard changed, the old image is not silently downloaded.
+	clip.imageData = nil
+	if _, e = invoke("nd-download "+digest(pngData.Bytes()), nil); e == nil {
+		t.Fatal("stale image accepted")
+	}
+	// A real file selection still takes priority over an image.
+	file := filepath.Join(t.TempDir(), "original.pdf")
+	payload := []byte("%PDF-1.7 test")
+	if e = os.WriteFile(file, payload, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = clip.SetFile(file); e != nil {
+		t.Fatal(e)
+	}
+	clip.imageData = pngData.Bytes()
+	out, e = invoke("nd-receive-info", nil)
+	info = map[string]any{}
+	if e != nil || json.Unmarshal(out, &info) != nil || info["name"] != "original.pdf" || info["sha256"] != digest(payload) {
+		t.Fatal(info, e)
+	}
+	data, e = invoke("nd-download "+digest(payload), nil)
+	if e != nil || !bytes.Equal(data, payload) {
+		t.Fatal("file download differs", e)
+	}
+	// Distinguish unavailable file, directory, and an unreadable image.
+	for _, tc := range []struct{ path, contains string }{
+		{filepath.Join(t.TempDir(), "missing.pdf"), "No se pudo abrir"},
+		{t.TempDir(), "no una carpeta"},
+	} {
+		if e = clip.SetFile(tc.path); e != nil {
+			t.Fatal(e)
+		}
+		out, e = invoke("nd-receive-info", nil)
+		info = map[string]any{}
+		if e != nil || json.Unmarshal(out, &info) != nil || info["kind"] != "error" || !strings.Contains(fmt.Sprint(info["message"]), tc.contains) {
+			t.Fatal(info, e)
+		}
+	}
+	clip.SetText("hola")
+	clip.imageData = nil
+	clip.imageErr = errors.New("image unreadable")
+	out, e = invoke("nd-receive-info", nil)
+	info = map[string]any{}
+	if e != nil || json.Unmarshal(out, &info) != nil || info["kind"] != "error" || info["message"] != "No se pudo leer la imagen copiada." {
+		t.Fatal(info, e)
+	}
+
 }
 
 func TestWindowsFileName(t *testing.T) {

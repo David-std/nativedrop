@@ -3,6 +3,7 @@ package bridge
 // The binary protocol keeps file data out of text and JSON. Only bounded metadata
 // is present in the exec request; it is parsed here, never run by a shell.
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -239,26 +240,68 @@ func (s *SSHServer) upload(stream *binaryStream, cmd fileCommand) uint32 {
 	return jsonReply(stream, true, "Archivo listo para pegar en Windows.")
 }
 
-func (s *SSHServer) openCopiedFile() (*os.File, os.FileInfo, error) {
+// Images are optional clipboard capabilities, separate from Explorer file paths.
+type imageClipboard interface {
+	Image() ([]byte, error)
+}
+type copiedContent struct {
+	io.ReadSeekCloser
+	name string
+	size int64
+}
+type imageReader struct{ *bytes.Reader }
+
+func (imageReader) Close() error { return nil }
+
+var errUnreadableFile = errors.New("copied file unavailable")
+var errNotRegularFile = errors.New("copied item not a regular file")
+var errFileTooLarge = errors.New("copied file too large")
+var errUnreadableImage = errors.New("copied image unavailable")
+
+func (s *SSHServer) openCopiedContent() (copiedContent, error) {
 	s.Handler.mu.Lock()
 	path, err := s.Handler.Clip.File()
+	if errors.Is(err, ErrNoFile) {
+		if clip, ok := s.Handler.Clip.(imageClipboard); ok {
+			data, e := clip.Image()
+			s.Handler.mu.Unlock()
+			if errors.Is(e, ErrNoImage) {
+				return copiedContent{}, ErrNoFile
+			}
+			if e != nil {
+				return copiedContent{}, errUnreadableImage
+			}
+			if len(data) == 0 || int64(len(data)) > MaxFileBytes {
+				return copiedContent{}, errUnreadableImage
+			}
+			return copiedContent{imageReader{bytes.NewReader(data)}, "Imagen.png", int64(len(data))}, nil
+		}
+	}
 	s.Handler.mu.Unlock()
 	if err != nil {
-		return nil, nil, err
+		return copiedContent{}, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, err
+		return copiedContent{}, errUnreadableFile
 	}
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() > MaxFileBytes {
+	if err != nil {
 		f.Close()
-		return nil, nil, errors.New("not a supported file")
+		return copiedContent{}, errUnreadableFile
 	}
-	return f, st, nil
+	if !st.Mode().IsRegular() {
+		f.Close()
+		return copiedContent{}, errNotRegularFile
+	}
+	if st.Size() > MaxFileBytes {
+		f.Close()
+		return copiedContent{}, errFileTooLarge
+	}
+	return copiedContent{f, st.Name(), st.Size()}, nil
 }
 
-func hashFile(f *os.File, size int64) (string, error) {
+func hashFile(f io.Reader, size int64) (string, error) {
 	h := sha256.New()
 	n, e := io.CopyBuffer(h, io.LimitReader(f, MaxFileBytes+1), make([]byte, streamBuffer))
 	if e != nil || n != size {
@@ -268,21 +311,45 @@ func hashFile(f *os.File, size int64) (string, error) {
 }
 
 func (s *SSHServer) receiveInfo(stream *binaryStream) uint32 {
-	out := map[string]any{"ok": false, "kind": "error", "message": "Copia texto o un archivo individual de hasta 512 MiB en Windows."}
-	f, st, e := s.openCopiedFile()
+	out := map[string]any{"ok": false, "kind": "error", "message": "No se detectó texto, una imagen ni un archivo para recibir."}
+	content, e := s.openCopiedContent()
 	if e == nil {
-		defer f.Close()
-		digest, e := hashFile(f, st.Size())
+		defer content.Close()
+		digest, e := hashFile(content, content.size)
 		if e == nil {
-			out = map[string]any{"ok": true, "kind": "file", "name": st.Name(), "size": st.Size(), "sha256": digest}
+			out = map[string]any{"ok": true, "kind": "file", "name": content.name, "size": content.size, "sha256": digest}
+		} else {
+			out["message"] = "No se pudo leer el archivo completo. Vuelve a copiarlo."
 		}
 	} else if errors.Is(e, ErrNoFile) {
 		s.Handler.mu.Lock()
 		text, e := s.Handler.Clip.Text()
 		s.Handler.mu.Unlock()
-		if e == nil && text != "" && len(text) <= MaxBytes {
-			out = map[string]any{"ok": true, "kind": "text", "text": text}
+		if e == nil && text != "" {
+			if len(text) <= MaxBytes {
+				out = map[string]any{"ok": true, "kind": "text", "text": text}
+			} else {
+				out["message"] = "El texto copiado supera el límite permitido."
+			}
 		}
+	} else {
+		switch {
+		case errors.Is(e, ErrMultipleFiles):
+			out["message"] = "Copia un solo archivo a la vez."
+		case errors.Is(e, errUnreadableFile):
+			out["message"] = "No se pudo abrir el archivo copiado. Comprueba que esté disponible en Windows."
+		case errors.Is(e, errNotRegularFile):
+			out["message"] = "Copia un archivo, no una carpeta."
+		case errors.Is(e, errFileTooLarge):
+			out["message"] = "El archivo supera el límite actual de 512 MiB."
+		case errors.Is(e, errUnreadableImage):
+			out["message"] = "No se pudo leer la imagen copiada."
+		default:
+			out["message"] = "No se pudo acceder al portapapeles de Windows. Inténtalo nuevamente."
+		}
+	}
+	if s.Report != nil {
+		s.Report(fmt.Sprintf("Receive clipboard kind=%v ok=%v", out["kind"], out["ok"]))
 	}
 	if json.NewEncoder(stream).Encode(out) != nil {
 		return 1
@@ -291,20 +358,20 @@ func (s *SSHServer) receiveInfo(stream *binaryStream) uint32 {
 }
 
 func (s *SSHServer) download(stream *binaryStream, cmd fileCommand) uint32 {
-	f, st, e := s.openCopiedFile()
+	content, e := s.openCopiedContent()
 	if e != nil {
 		return 1
 	}
-	defer f.Close()
-	digest, e := hashFile(f, st.Size())
+	defer content.Close()
+	digest, e := hashFile(content, content.size)
 	if e != nil || digest != cmd.digest {
 		return 1
 	}
-	if _, e = f.Seek(0, io.SeekStart); e != nil {
+	if _, e = content.Seek(0, io.SeekStart); e != nil {
 		return 1
 	}
-	n, e := io.CopyBuffer(stream, io.LimitReader(f, st.Size()), make([]byte, streamBuffer))
-	if e != nil || n != st.Size() {
+	n, e := io.CopyBuffer(stream, io.LimitReader(content, content.size), make([]byte, streamBuffer))
+	if e != nil || n != content.size {
 		return 1
 	}
 	return 0

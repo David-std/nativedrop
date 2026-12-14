@@ -23,6 +23,8 @@ Screenshots use demonstration credentials, not a live pairing code.
 
 No separate SSH server, certificate installation, account or cloud relay is required. Closing the setup window leaves the receiver running. **Iniciar con Windows** enables optional startup; **Detener** stops the receiver and revokes the current pairing.
 
+On Windows, **Recibir** reads a copied file, a native clipboard image, or text. Images copied directly from a browser or a screenshot tool are transferred as PNG; files copied in Explorer retain their filename and original bytes. Native bitmap fallback is converted to PNG. Windows-to-iPhone file and image paste behavior still requires testing on a physical iPhone.
+
 Individual files use binary SSH streaming, with a server-side limit of 512 MiB. File contents are not Base64-encoded. SHA-256 checks verify integrity before updating the clipboard. The iPhone runtime may impose lower limits. NativeDrop attempts to preserve a filename using the native item's name and file path metadata. Sharing a file from Files to NativeDrop sends it directly without a menu. If iOS exposes only a temporary name, Windows recovers recognized extensions when possible and uses a generic filename rather than interrupting the transfer. Normal transfers use the system's Shortcuts progress and completion UI without additional notifications or confirmation dialogs. Background execution and file clipboard compatibility depend on iOS. Original filename recovery is still being validated on iPhone. A change of local IP may require pairing again. File clipboard support varies by application.
 
 ## Development
