@@ -6,7 +6,6 @@ import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAIR_FILE = "NativeDrop-pair-v6.json"
-MAX_B64 = ((20 * 1024 * 1024 + 2) // 3) * 4
 SHORTCUTS_FOLDER = {"displayName": "Shortcuts",
     "fileLocation": {"WFFileLocationType": "Shortcuts", "relativeSubpath": ""},
     "filename": "Documents"}
@@ -95,7 +94,7 @@ def read_pair():
                    WFFileErrorIfNotFound=False), "File")
 
 def count(ref, mode="Items"):
-    return out(add("count", Input=att(ref), WFCountType=mode), "Count")
+    return out(add("count", Input=att(ref), WFInput=att(ref), WFCountType=mode), "Count")
 
 def finish_send(reply):
     result = text(key(reply, "ok"))
@@ -143,9 +142,13 @@ def ssh(op, payload=None):
 def kind(ref):
     return text(out(add("getitemtype", WFInput=att(ref)), "Type"))
 
-def b64(ref, mode):
-    return out(add("base64encode", WFInput=att(ref), WFEncodeMode=mode,
+def filename_token(ref):
+    return out(add("base64encode", WFInput=att(ref), WFEncodeMode="Encode",
                    WFBase64LineBreakMode="None"), "Base64 Encoded")
+
+def sha256(ref):
+    return out(add("hash", WFHashType="SHA256", WFInput=att(ref)), "Hash")
+
 
 add("comment", WFCommentActionText="NativeDrop. Conecta ambos dispositivos a tu red privada. "
     "Verifica la identidad SSH en Windows si iOS te lo solicita. "
@@ -245,19 +248,14 @@ otherwise(g)
 filename = out(add("getitemname", WFInput=att(clip), WFGetWebPageTitle=False), "Name")
 has_name = begin(filename, 100)
 notify("Preparando archivo…")
-encoded = b64(clip, "Encode")
-has_data = begin(encoded, 100)
-too_large = begin(count(encoded, "Characters"), 2, MAX_B64)
-notify("El archivo supera el límite actual de 20 MiB.")
-otherwise(too_large)
-notify("Enviando archivo…")
-payload = text(filename, "\n", encoded)
-reply = ssh("nd-send-file", payload)
+digest = text(sha256(clip))
+require_match(digest, r"^[0-9A-Fa-f]{64}$",
+              "No se pudo comprobar el archivo. Intenta compartirlo desde Archivos.")
+name_token = filename_token(text(filename))
+notify("Enviando ", filename, "…")
+# File data goes straight into SSH stdin, with no Text/Base64 conversion.
+reply = ssh(tok("nd-upload ", digest, " ", name_token), clip)
 finish_send(reply)
-end(too_large)
-otherwise(has_data)
-notify("No se pudo leer el archivo. Prueba compartirlo desde Archivos.")
-end(has_data)
 otherwise(has_name)
 notify("No se pudo identificar el archivo. Prueba compartirlo desde Archivos.")
 end(has_name)
@@ -269,7 +267,7 @@ end(has_clip)
 
 add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[1])
 notify("Recibiendo…")
-reply = ssh("nd-receive")
+reply = ssh("nd-receive-info")
 received_kind = text(key(reply, "kind"))
 g = begin(received_kind, 4, "text")
 content = text(key(reply, "text"))
@@ -278,11 +276,18 @@ complete("Texto listo para pegar.")
 otherwise(g)
 f = begin(received_kind, 4, "file")
 filename = key(reply, "name")
-file_data = b64(key(reply, "data"), "Decode")
+digest = text(key(reply, "sha256"))
+require_match(digest, r"^[0-9A-Fa-f]{64}$", "No se pudo preparar el archivo de Windows.")
+file_data = ssh_raw(tok("nd-download ", digest))
+received_digest = text(sha256(file_data))
+intact = begin(received_digest, 4, digest)
 renamed = out(add("setitemname", WFInput=att(file_data), WFName=tok(filename),
                   WFDontIncludeFileExtension=True), "Renamed Item")
 add("setclipboard", WFInput=att(renamed), WFLocalOnly=True)
 complete("Archivo recibido. Pégalo en una aplicación compatible.")
+otherwise(intact)
+notify("El archivo no llegó íntegro. Intenta recibirlo nuevamente.")
+end(intact)
 otherwise(f)
 notify(key(reply, "message"))
 end(f)
@@ -341,6 +346,14 @@ def validate(actions):
              if a["WFWorkflowActionIdentifier"].endswith("choosefrommenu")
              and a["WFWorkflowActionParameters"]["WFControlFlowMode"] == 0]
     assert menus == [["Enviar", "Recibir"]]
+    # File transfer must pass native content, not a text serialization.
+    ssh_actions = [a["WFWorkflowActionParameters"] for a in actions
+                   if a["WFWorkflowActionIdentifier"].endswith("runsshscript")]
+    upload = [x for x in ssh_actions if isinstance(x["WFSSHScript"], dict)
+              and x["WFSSHScript"]["Value"]["string"].startswith("nd-upload ")]
+    assert len(upload) == 1 and upload[0]["WFInput"] == att(var("TransferItem"))
+    assert not any(x["WFSSHScript"] == "nd-send-file" for x in ssh_actions)
+    assert sum(a["WFWorkflowActionIdentifier"].endswith("base64encode") for a in actions) == 1
 
 data = plistlib.dumps(workflow, fmt=plistlib.FMT_BINARY, sort_keys=False)
 validate(plistlib.loads(data)["WFWorkflowActions"])

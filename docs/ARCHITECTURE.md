@@ -14,13 +14,16 @@ SSH authentication uses the fixed NativeDrop user and the generated pairing secr
 |---|---|---|
 | nd-ping | None | JSON connection result |
 | nd-send-text | UTF-8 text on stdin | JSON result |
-| nd-receive | None | JSON kind (text, file or error) and content |
+| nd-receive-info | None | JSON text or file name, byte size and SHA-256 |
+| nd-upload | SHA-256 and encoded filename in command metadata; raw file bytes on stdin | JSON result |
+| nd-download | SHA-256 in command metadata | Raw file bytes on stdout |
+| nd-receive | None | JSON kind and content (legacy client) |
 | nd-receive-text | None | JSON text (legacy client) |
 | nd-send-file | Filename, newline, Base64 data | JSON result |
 | nd-receive-file | None | JSON filename and Base64 data |
 | nd-stop | None; loopback only | JSON result |
 
-The SSH adapter invokes the existing transfer handler in-process; it does not expose an HTTP listener. The handler validates requests, serializes clipboard access and returns JSON containing an ok field and operation data or an error. File payloads are limited to 20 MiB before encoding.
+The SSH adapter invokes the existing transfer handler in-process; it does not expose an HTTP listener. The handler validates requests, serializes clipboard access and returns JSON containing an ok field and operation data or an error. The current binary file path streams through a reusable 256 KiB buffer, verifies SHA-256, and limits each file to 512 MiB on the server. Interrupted or corrupt uploads are discarded. Legacy Base64 operations retain their 20 MiB limit. Binary uploads/downloads have a 60-second inactivity deadline and 15-minute hard limit. No general-purpose shell is available. iOS file size and background execution limits remain device-dependent.
 
 Windows stores its ECDSA host key and pairing secret in user-scoped DPAPI files under LocalAppData/NativeDrop. The shortcut stores its own pairing file. Stopping the receiver through the UI revokes the current pairing; a local IP change can require scanning again.
 

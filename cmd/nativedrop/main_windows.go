@@ -252,7 +252,7 @@ func run() error {
 		}
 		defer l.Close()
 		h := &bridge.Server{Token: token, Dir: cache, Clip: winClip{}, Allow: allowed}
-		s := &bridge.SSHServer{Handler: h, Signer: signer, Stop: func() { time.Sleep(150 * time.Millisecond); _ = l.Close() }}
+		s := &bridge.SSHServer{Handler: h, Signer: signer, Report: func(msg string) { logError(fmt.Errorf("%s", msg)) }, Stop: func() { time.Sleep(150 * time.Millisecond); _ = l.Close() }}
 		e = s.Serve(l)
 		if e == net.ErrClosed || strings.Contains(fmt.Sprint(e), "use of closed network connection") {
 			return nil

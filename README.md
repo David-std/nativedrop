@@ -23,7 +23,7 @@ Screenshots use demonstration credentials, not a live pairing code.
 
 No separate SSH server, certificate installation, account or cloud relay is required. Closing the setup window leaves the receiver running. **Iniciar con Windows** enables optional startup; **Detener** stops the receiver and revokes the current pairing.
 
-Individual files are limited to 20 MiB. You can also share an individual document, image or video directly to NativeDrop from the iOS share sheet. Shortcuts displays nonblocking status notifications; background execution and file clipboard compatibility depend on iOS. Pairing persistence and physical file transfers still require iPhone acceptance. A change of local IP may require pairing again. The shortcut has not yet been verified on a physical iPhone; file clipboard support varies by application.
+Individual files use binary SSH streaming, with a server-side limit of 512 MiB. File contents are not Base64-encoded. SHA-256 checks verify integrity before updating the clipboard. The iPhone runtime may impose lower limits. You can also share an individual document, image or video directly to NativeDrop from the iOS share sheet. Shortcuts displays nonblocking status notifications; background execution and file clipboard compatibility depend on iOS. Text transfer was confirmed on a physical iPhone; pairing persistence and binary file transfer still require iPhone acceptance. A change of local IP may require pairing again. File clipboard support varies by application.
 
 ## Development
 

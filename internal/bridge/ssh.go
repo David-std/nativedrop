@@ -24,6 +24,7 @@ type SSHServer struct {
 	Handler *Server
 	Signer  ssh.Signer
 	Stop    func()
+	Report  func(string)
 }
 
 func (s *SSHServer) Serve(l net.Listener) error {
@@ -85,6 +86,12 @@ func (s *SSHServer) connection(c net.Conn) {
 					return
 				}
 				op := strings.TrimSpace(m.Command)
+				if command, ok := parseFileCommand(op); ok {
+					_ = r.Reply(true, nil)
+					status := s.fileCommand(ch, c, command)
+					_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+					return
+				}
 				switch op {
 				case "nd-ping", "nd-send-text", "nd-receive-text", "nd-send-file", "nd-receive-file", "nd-receive":
 				case "nd-stop":

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Stream files directly over restricted SSH, without Base64 file conversion; 512 MiB server-side cap, SHA-256 integrity checks, bounded buffers and transfer deadlines.
+- Added byte-for-byte binary round-trip tests up to 64 MiB; physical iPhone binary acceptance pending.
 - Automatic first-run QR pairing and a two-action Enviar/Recibir menu.
 - Corrected the Shortcut Match Text input and validate the original host and pairing key before invoking SSH.
 - Added automatic receive selection, preserving individual file contents and text.
