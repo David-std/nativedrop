@@ -5,7 +5,7 @@ import re
 import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAIR_FILE = "NativeDrop-pair-v4.json"
+PAIR_FILE = "NativeDrop-pair-v5.json"
 A = []
 
 def uid():
@@ -79,11 +79,17 @@ def require(ref, message):
     end(g)
 
 def require_match(ref, pattern, message):
-    # Real Shortcuts exports use the key 'text', not WFInput, for Match Text.
-    match = out(add("text.match", WFMatchTextPattern=pattern, text=tok(ref)), "Matches")
+    match = out(add("text.match", WFMatchTextPattern=pattern,
+                    WFMatchTextCaseSensitive=True, text=tok(ref)), "Matches")
     require(match, message)
+    return match
 
-def ssh(op, payload=None):
+def match_group(match, index):
+    return text(out(add("text.match.getgroup", matches=att(match),
+                        WFGetGroupType="Group At Index", WFGroupIndex=index),
+                    "Group from Matched Text"))
+
+def ssh_raw(op, payload=None):
     params = dict(WFSSHHost=tok(var("Host")), WFSSHPort="47831",
                   WFSSHUser="nativedrop", WFSSHAuthenticationType="Password",
                   WFSSHPassword=tok(var("PairKey")), WFSSHScript=op)
@@ -91,7 +97,10 @@ def ssh(op, payload=None):
         params["WFInput"] = att(payload)
     else:
         params["WFInput"] = att(text(""))
-    return dictionary(out(add("runsshscript", **params), "Shell Script Result"))
+    return out(add("runsshscript", **params), "Shell Script Result")
+
+def ssh(op, payload=None):
+    return dictionary(text(ssh_raw(op, payload)))
 
 def kind(ref):
     return text(out(add("getitemtype", WFInput=att(ref)), "Type"))
@@ -102,38 +111,51 @@ def b64(ref, mode):
 
 add("comment", WFCommentActionText="NativeDrop. Conecta ambos dispositivos a tu red privada. "
     "Verifica la identidad SSH en Windows si iOS te lo solicita. "
-    "Para volver a vincular, elimina NativeDrop-pair-v4.json de la carpeta Shortcuts en Archivos.")
+    "Para volver a vincular, elimina NativeDrop-pair-v5.json de la carpeta Shortcuts en Archivos.")
 
-# Setup is conditional, never a permanent menu item. A new filename avoids
-# reusing configurations written by the previous experimental workflow.
+# Work with explicit text from the QR or stored file rather than dictionary
+# coercion through a named variable. Match the complete Windows JSON payload.
 saved = out(add("documentpicker.open", WFGetFilePath=PAIR_FILE,
-                WFFileErrorIfNotFound=False), "File")
+                WFShowFilePicker=False, WFFileErrorIfNotFound=False), "File")
 g = begin(saved, 100)
-setvar("Pairing", dictionary(saved))
+setvar("PairingText", text(saved))
 otherwise(g)
-qr = out(add("scanbarcode"), "QR/Barcode")
-require(qr, "No se escaneó ningún código.")
-setvar("Pairing", dictionary(qr))
+qr = out(add("scanbarcode"), "QR/Bar Code")
+qr_text = text(qr)
+require(qr_text, "No se pudo leer el QR. Escanea el código de NativeDrop en Windows.")
+setvar("PairingText", qr_text)
 end(g)
 
-host = text(key(var("Pairing"), "h"))
-password = text(key(var("Pairing"), "k"))
-octet = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
-private_ip = (r"\A(?:10\." + octet + r"\." + octet + r"\." + octet
+octet = r"(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+private_ip = (r"(?:10\." + octet + r"\." + octet + r"\." + octet
               + r"|192\.168\." + octet + r"\." + octet
-              + r"|172\.(?:1[6-9]|2\d|3[01])\." + octet + r"\." + octet + r")\z")
-require_match(host, private_ip, "Código de vinculación inválido: falta una dirección de red privada.")
-require_match(password, r"\A[0-9a-f]{32}\z", "Código de vinculación inválido: falta la clave.")
-# Pass the original validated values, NOT the list of regex matches.
+              + r"|172\.(?:1[6-9]|2[0-9]|3[01])\." + octet + r"\." + octet + r")")
+pair_pattern = (r'^\s*\{\s*"h"\s*:\s*"(' + private_ip
+                + r')"\s*,\s*"k"\s*:\s*"([0-9a-f]{32})"\s*\}\s*$')
+# Test both valid and invalid payloads before emitting the Shortcuts actions.
+sample_key = "0123456789abcdef" * 2
+for ip in ("10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.1.254"):
+    example = '{"h":"' + ip + '","k":"' + sample_key + '"}'
+    assert re.fullmatch(pair_pattern, example).groups() == (ip, sample_key)
+for ip in ("8.8.8.8", "127.0.0.1", "192.168.1.256", "172.32.0.1", "192.168.1.1:22", ""):
+    assert re.fullmatch(pair_pattern, '{"h":"' + ip + '","k":"' + sample_key + '"}') is None
+assert re.fullmatch(pair_pattern, '{"h":"192.168.1.1","k":"bad"}') is None
+assert re.fullmatch(pair_pattern, '{"h":"192.168.1.1","k":"' + sample_key + '","extra":1}') is None
+
+pair_text = text(var("PairingText"))
+pair_match = require_match(pair_text, pair_pattern,
+    "No se pudo interpretar el QR de NativeDrop (ND-QR-02). Abre el programa en Windows y vuelve a escanear su código.")
+host = match_group(pair_match, 1)
+password = match_group(pair_match, 2)
+require(host, "No se pudo extraer la dirección del QR (ND-QR-03).")
+require(password, "No se pudo extraer la clave del QR (ND-QR-04).")
+# Only the two captured, validated fields reach the SSH action.
 setvar("Host", host)
 setvar("PairKey", password)
 
 g = begin(saved, 101)
-reply = ssh("nd-ping")
-message = text(key(reply, "message"))
-bad = begin(message, 5, "NativeDrop conectado")
-fail("No se pudo comprobar la vinculación.")
-end(bad)
+ping = text(ssh_raw("nd-ping"))
+require_match(ping, r'"ok"\s*:\s*true', "No se pudo confirmar la conexión con NativeDrop (ND-SSH-01).")
 config = text('{"h":"', var("Host"), '","k":"', var("PairKey"), '"}')
 add("documentpicker.save", WFInput=att(config), WFAskWhereToSave=False,
     WFSaveFileOverwrite=True, WFFileDestinationPath=PAIR_FILE)
@@ -228,6 +250,8 @@ def validate(actions):
                     stack.pop()
         if name.endswith("text.match"):
             assert "text" in params and "WFInput" not in params
+        if name.endswith("text.match.getgroup"):
+            assert "matches" in params and params["WFGroupIndex"] in (1, 2)
         if name.endswith("runsshscript"):
             assert params["WFSSHHost"] == tok(var("Host"))
             assert params["WFSSHPassword"] == tok(var("PairKey"))
