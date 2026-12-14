@@ -1,9 +1,10 @@
 # Changelog
 
 ## Unreleased
-- Preserve original native file names through Share Sheet input; offer the file picker when the clipboard provider has discarded the name. Recover recognizable extensions on Windows and normalize incompatible filename characters.
+- Restore the clipboard-first interaction: no file-selection prompt, success notifications, or result dialog; check the SSH JSON acknowledgement before ending the shortcut. Attempt filename recovery through file metadata and retain the generic-name fallback.
+- Attempt to preserve original native file names through Share Sheet input; send immediately without a second menu. Recover recognizable extensions on Windows and normalize incompatible filename characters.
 - Stream files directly over restricted SSH, without Base64 file conversion; 512 MiB server-side cap, SHA-256 integrity checks, bounded buffers and transfer deadlines.
-- Added byte-for-byte binary round-trip tests up to 64 MiB; physical iPhone binary acceptance pending.
+- Added byte-for-byte binary round-trip tests up to 64 MiB; physical iPhone-to-Windows binary transfer confirmed.
 - Automatic first-run QR pairing and a two-action Enviar/Recibir menu.
 - Corrected the Shortcut Match Text input and validate the original host and pairing key before invoking SSH.
 - Added automatic receive selection, preserving individual file contents and text.

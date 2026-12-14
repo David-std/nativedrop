@@ -80,9 +80,10 @@ def notify(*parts):
         WFNotificationActionBody=tok(*parts) if any(isinstance(x, dict) for x in parts)
         else "".join(parts), WFNotificationActionSound=False)
 
-def complete(message):
-    # Let iOS present its own completion indicator; vibrate only on success.
+def complete():
+    # No output or dialog: Shortcuts owns the running/completion UI.
     add("vibrate")
+    add("exit")
 
 def fail(message):
     notify(message)
@@ -96,17 +97,26 @@ def read_pair():
 def count(ref, mode="Items"):
     return out(add("count", Input=att(ref), WFInput=att(ref), WFCountType=mode), "Count")
 
-def finish_send(reply):
-    result = text(key(reply, "ok"))
-    msg = text(key(reply, "message"))
-    g = begin(result, 4, "true")
-    complete(msg)
+# Test the wire value rather than the localized display name of a Boolean.
+OK_PATTERN = r'"ok"\s*:\s*true(?=\s*[,}])'
+ERROR_PATTERN = r'"ok"\s*:\s*false(?=\s*[,}])'
+assert re.search(OK_PATTERN, '{"message":"Archivo enviado","ok":true}')
+assert not re.search(OK_PATTERN, '{"ok":false,"message":"Error"}')
+
+def match_text(ref, pattern, sensitive=True):
+    return out(add("text.match", WFMatchTextPattern=pattern,
+                   WFMatchTextCaseSensitive=sensitive, text=tok(ref)), "Matches")
+
+def finish_send(response):
+    response = text(response)
+    g = begin(match_text(response, OK_PATTERN), 100)
+    complete()
     otherwise(g)
-    # Some locales coerce booleans to 1/0 instead of true/false.
-    f = begin(result, 4, "1")
-    complete(msg)
+    f = begin(match_text(response, ERROR_PATTERN), 100)
+    msg = text(key(dictionary(response), "message"))
+    fail(msg)
     otherwise(f)
-    show(msg)
+    fail("No se pudo confirmar la transferencia.")
     end(f)
     end(g)
 
@@ -154,7 +164,7 @@ def item_name(ref):
     return text(out(add("getitemname", WFInput=att(ref), WFGetWebPageTitle=False), "Name"))
 
 def file_detail(ref, detail):
-    return text(out(add("properties.files", WFInput=att(ref),
+    return text(out(add("properties.files", WFFolder=att(ref), WFInput=att(ref),
                         WFContentItemPropertyName=detail), "Details of Files"))
 
 TEMPORARY_NAME_PATTERN = r"(?i)^(?:(?:Clipboard|Portapapeles)(?:\s|$)|(?:PDF File|Archivo PDF|File|Image|Imagen|Archivo recibido)(?:\.[a-z0-9]{1,10})?$)"
@@ -171,30 +181,48 @@ def temporary_name(ref):
     return out(add("text.match", WFMatchTextPattern=TEMPORARY_NAME_PATTERN,
                    WFMatchTextCaseSensitive=False, text=tok(ref)), "Matches")
 
-def file_name(ref):
-    # Get Name keeps the extension on native shared/selected files.
-    # Only try the additional file property when the provider returned a
-    # temporary clipboard name. Never fabricate an original filename.
-    setvar("TransferName", item_name(ref))
-    synthetic = begin(temporary_name(var("TransferName")), 100)
-    detail = file_detail(ref, "Name")
-    present = begin(detail, 100)
-    meaningful = begin(temporary_name(detail), 101)
-    setvar("TransferName", detail)
-    extension = file_detail(ref, "File Extension")
-    has_extension = begin(extension, 100)
-    suffix = text(".", extension)
-    already = begin(var("TransferName"), 9, suffix)
-    otherwise(already)
-    setvar("TransferName", text(var("TransferName"), suffix))
-    end(already)
-    end(has_extension)
+# A path is only a possible source of the original basename. Never transmit
+# the path, and reject synthetic names and UUID-like temporary filenames.
+PATH_BASENAME_PATTERN = r"/([^/]+)$"
+PATH_NAME_PATTERN = r"(?i)^(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.|$))(?![0-9a-f]{24,}(?:\.|$))[^/\\\r\n]+\.[a-z0-9]{1,16}$"
+for candidate in ("proyecto final.zip", "Informe.pdf", "foto.jpg"):
+    assert re.fullmatch(PATH_NAME_PATTERN,candidate), candidate
+for candidate in ("6d4ea10b-407c-42be-8841-5aa1dfc874d6.pdf", "folder/file.zip", "file"):
+    assert not re.fullmatch(PATH_NAME_PATTERN,candidate), candidate
+
+def recover_candidate(candidate):
+    present = begin(candidate, 100)
+    meaningful = begin(temporary_name(candidate), 101)
+    setvar("TransferName", candidate)
     end(meaningful)
     end(present)
+
+def file_name(ref):
+    # Inspect the native item's own metadata. No file picker, no new
+    # clipboard read and no conversion of the transferred bytes.
+    setvar("TransferName", item_name(ref))
+    synthetic = begin(temporary_name(var("TransferName")), 100)
+    recover_candidate(file_detail(ref, "Name"))
+    still_synthetic = begin(temporary_name(var("TransferName")), 100)
+    path = file_detail(ref, "File Path")
+    basename_match = match_text(path, PATH_BASENAME_PATTERN)
+    has_basename = begin(basename_match, 100)
+    candidate = match_group(basename_match, 1)
+    valid_name = begin(match_text(candidate, PATH_NAME_PATTERN), 100)
+    recover_candidate(candidate)
+    end(valid_name)
+    end(has_basename)
+    end(still_synthetic)
+    end(synthetic)
+    # When all available metadata is synthetic, let Windows infer the type
+    # from the verified bytes. No claim to recover an unavailable name.
+    missing = begin(var("TransferName"), 101)
+    setvar("TransferName", text("Archivo recibido"))
+    end(missing)
+    synthetic = begin(temporary_name(var("TransferName")), 100)
+    setvar("TransferName", text("Archivo recibido"))
     end(synthetic)
     return var("TransferName")
-
-
 
 add("comment", WFCommentActionText="NativeDrop. Conecta ambos dispositivos a tu red privada. "
     "Verifica la identidad SSH en Windows si iOS te lo solicita. "
@@ -261,8 +289,63 @@ notify("Conectado, pero no se pudo guardar la vinculación. Revisa la carpeta Sh
 end(check_group)
 end(g)
 
-# Native share sheet passes the actual file with its metadata. No menu is
-# needed when the user explicitly shares a file to NativeDrop.
+def clipboard_item():
+    setvar("TransferItem", out(add("getclipboard"), "Clipboard"))
+
+def emit_send():
+    clip = var("TransferItem")
+    require(clip, "No se detectó ningún elemento para enviar.")
+    multiple = begin(count(clip), 2, 1)
+    fail("Copia o comparte un solo elemento para enviar.")
+    end(multiple)
+    # Existing runtime-type comparisons avoid locale-dependent type labels.
+    clip_type = kind(clip)
+    plain_type = kind(text("NativeDrop"))
+    url_type = kind(out(add("url", WFURLActionURL="https://example.invalid/"), "URL"))
+    setvar("SendKind", text("file"))
+    for known in (plain_type, url_type):
+        g = begin(clip_type, 4, known)
+        setvar("SendKind", text("text"))
+        end(g)
+    g = begin(var("SendKind"), 4, "text")
+    finish_send(ssh_raw("nd-send-text", text(clip)))
+    otherwise(g)
+    filename = file_name(clip)
+    digest = text(sha256(clip))
+    require_match(digest, r"^[0-9A-Fa-f]{64}$",
+                  "No se pudo comprobar el archivo.")
+    name_token = filename_token(text(filename))
+    finish_send(ssh_raw(tok("nd-upload ", digest, " ", name_token), clip))
+    end(g)
+
+def emit_receive():
+    reply = ssh("nd-receive-info")
+    received_kind = text(key(reply, "kind"))
+    g = begin(received_kind, 4, "text")
+    content = text(key(reply, "text"))
+    add("setclipboard", WFInput=att(content), WFLocalOnly=True)
+    complete()
+    otherwise(g)
+    f = begin(received_kind, 4, "file")
+    filename = key(reply, "name")
+    digest = text(key(reply, "sha256"))
+    require_match(digest, r"^[0-9A-Fa-f]{64}$", "No se pudo preparar el archivo de Windows.")
+    file_data = ssh_raw(tok("nd-download ", digest))
+    received_digest = text(sha256(file_data))
+    intact = begin(received_digest, 4, digest)
+    renamed = out(add("setitemname", WFInput=att(file_data), WFName=tok(filename),
+                      WFDontIncludeFileExtension=True), "Renamed Item")
+    add("setclipboard", WFInput=att(renamed), WFLocalOnly=True)
+    complete()
+    otherwise(intact)
+    fail("El archivo no llegó íntegro. Intenta recibirlo nuevamente.")
+    end(intact)
+    otherwise(f)
+    fail(key(reply, "message"))
+    end(f)
+    end(g)
+
+# Explicit sharing is already an instruction to send.
 shared_input = {"Type": "ExtensionInput"}
 shared = begin(shared_input, 100)
 setvar("TransferItem", shared_input)
@@ -271,97 +354,19 @@ otherwise(shared)
 group = uid()
 menu = "choosefrommenu"
 titles = ["Enviar", "Recibir"]
-add(menu, GroupingIdentifier=group, WFControlFlowMode=0, WFMenuPrompt="NativeDrop", WFMenuItems=titles)
+add(menu, GroupingIdentifier=group, WFControlFlowMode=0,
+    WFMenuPrompt="NativeDrop", WFMenuItems=titles)
 add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[0])
-setvar("TransferItem", out(add("getclipboard"), "Clipboard"))
+clipboard_item()
 setvar("Direction", text("send"))
 add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[1])
 setvar("Direction", text("receive"))
 add(menu, GroupingIdentifier=group, WFControlFlowMode=2)
 end(shared)
-
 direction = begin(var("Direction"), 4, "send")
-clip = var("TransferItem")
-has_clip = begin(clip, 100)
-multiple = begin(count(clip), 2, 1)
-notify("Copia o comparte un solo elemento para enviar.")
-otherwise(multiple)
-# Compare against runtime-generated type names, independent of device language.
-clip_type = kind(clip)
-plain_type = kind(text("NativeDrop"))
-url_type = kind(out(add("url", WFURLActionURL="https://example.invalid/"), "URL"))
-setvar("SendKind", text("file"))
-for known in (plain_type, url_type):
-    g = begin(clip_type, 4, known)
-    setvar("SendKind", text("text"))
-    end(g)
-g = begin(var("SendKind"), 4, "text")
-notify("Enviando…")
-reply = ssh("nd-send-text", text(clip))
-finish_send(reply)
-otherwise(g)
-filename = file_name(clip)
-# iOS may have erased the name when copying. Offer the original file picker
-# only in this case; normal files still transfer without a second menu.
-lost_name = begin(temporary_name(filename), 100)
-choice = uid()
-options = ["Seleccionar archivo original", "Enviar copia"]
-add(menu, GroupingIdentifier=choice, WFControlFlowMode=0,
-    WFMenuPrompt="iOS no conservó el nombre original.", WFMenuItems=options)
-add(menu, GroupingIdentifier=choice, WFControlFlowMode=1, WFMenuItemTitle=options[0])
-selected = out(add("file.select", WFPickingMode="Files", SelectMultiple=False), "File")
-require(selected, "No se seleccionó ningún archivo.")
-setvar("TransferItem", selected)
-setvar("TransferName", item_name(selected))
-add(menu, GroupingIdentifier=choice, WFControlFlowMode=1, WFMenuItemTitle=options[1])
-add("comment", WFCommentActionText="Conservar los bytes copiados y recuperar la extensión en Windows.")
-add(menu, GroupingIdentifier=choice, WFControlFlowMode=2)
-end(lost_name)
-has_name = begin(filename, 100)
-notify("Enviando…")
-digest = text(sha256(clip))
-require_match(digest, r"^[0-9A-Fa-f]{64}$",
-              "No se pudo comprobar el archivo. Intenta compartirlo desde Archivos.")
-name_token = filename_token(text(filename))
-# File data goes straight into SSH stdin, with no Text/Base64 conversion.
-reply = ssh(tok("nd-upload ", digest, " ", name_token), clip)
-finish_send(reply)
-otherwise(has_name)
-notify("No se pudo identificar el archivo. Prueba compartirlo desde Archivos.")
-end(has_name)
-end(g)
-end(multiple)
-otherwise(has_clip)
-notify("No se detectó ningún elemento para enviar.")
-end(has_clip)
-
+emit_send()
 otherwise(direction)
-notify("Recibiendo…")
-reply = ssh("nd-receive-info")
-received_kind = text(key(reply, "kind"))
-g = begin(received_kind, 4, "text")
-content = text(key(reply, "text"))
-add("setclipboard", WFInput=att(content), WFLocalOnly=True)
-complete("Texto listo para pegar.")
-otherwise(g)
-f = begin(received_kind, 4, "file")
-filename = key(reply, "name")
-digest = text(key(reply, "sha256"))
-require_match(digest, r"^[0-9A-Fa-f]{64}$", "No se pudo preparar el archivo de Windows.")
-file_data = ssh_raw(tok("nd-download ", digest))
-received_digest = text(sha256(file_data))
-intact = begin(received_digest, 4, digest)
-renamed = out(add("setitemname", WFInput=att(file_data), WFName=tok(filename),
-                  WFDontIncludeFileExtension=True), "Renamed Item")
-add("setclipboard", WFInput=att(renamed), WFLocalOnly=True)
-complete("Archivo recibido. Pégalo en una aplicación compatible.")
-otherwise(intact)
-notify("El archivo no llegó íntegro. Intenta recibirlo nuevamente.")
-end(intact)
-otherwise(f)
-notify(key(reply, "message"))
-end(f)
-end(g)
+emit_receive()
 end(direction)
 
 workflow = {"WFWorkflowClientVersion": "2600.0", "WFWorkflowMinimumClientVersion": 900,
@@ -415,22 +420,26 @@ def validate(actions):
     menus = [a["WFWorkflowActionParameters"]["WFMenuItems"] for a in actions
              if a["WFWorkflowActionIdentifier"].endswith("choosefrommenu")
              and a["WFWorkflowActionParameters"]["WFControlFlowMode"] == 0]
-    assert menus == [["Enviar", "Recibir"], ["Seleccionar archivo original", "Enviar copia"]]
-    assert sum(a["WFWorkflowActionIdentifier"].endswith("file.select") for a in actions) == 1
+    assert menus == [["Enviar", "Recibir"]]
+    assert not any(a["WFWorkflowActionIdentifier"].endswith("file.select") for a in actions)
+    assert not any(a["WFWorkflowActionIdentifier"].endswith("showresult") for a in actions)
+    notices = [a["WFWorkflowActionParameters"]["WFNotificationActionBody"]
+               for a in actions if a["WFWorkflowActionIdentifier"].endswith("notification")]
+    assert all(not isinstance(n,str) or n not in ("Enviando…","Recibiendo…","Preparando archivo…","Equipo vinculado.") for n in notices)
     patterns = [a["WFWorkflowActionParameters"].get("WFMatchTextPattern")
                 for a in actions if a["WFWorkflowActionIdentifier"].endswith("text.match")]
-    assert TEMPORARY_NAME_PATTERN in patterns
-    assert re.search(TEMPORARY_NAME_PATTERN, "Clipboard dic 14, 2026, 2.20 a.m.")
-    assert not re.search(TEMPORARY_NAME_PATTERN, "Proyecto final.zip")
-    assert any(a["WFWorkflowActionIdentifier"].endswith("properties.files")
-               and a["WFWorkflowActionParameters"]["WFContentItemPropertyName"] == "Name"
-               for a in actions)
+    assert TEMPORARY_NAME_PATTERN in patterns and OK_PATTERN in patterns
+    details = [a["WFWorkflowActionParameters"] for a in actions
+               if a["WFWorkflowActionIdentifier"].endswith("properties.files")]
+    assert {a["WFContentItemPropertyName"] for a in details} == {"Name","File Path"}
+    assert all(a["WFFolder"] == att(var("TransferItem")) for a in details)
     # File transfer must pass native content, not a text serialization.
     ssh_actions = [a["WFWorkflowActionParameters"] for a in actions
                    if a["WFWorkflowActionIdentifier"].endswith("runsshscript")]
     upload = [x for x in ssh_actions if isinstance(x["WFSSHScript"], dict)
               and x["WFSSHScript"]["Value"]["string"].startswith("nd-upload ")]
-    assert len(upload) == 1 and upload[0]["WFInput"] == att(var("TransferItem"))
+    assert len(upload) == 1
+    assert upload[0]["WFInput"] == att(var("TransferItem"))
     assert not any(x["WFSSHScript"] == "nd-send-file" for x in ssh_actions)
     assert sum(a["WFWorkflowActionIdentifier"].endswith("base64encode") for a in actions) == 1
 
