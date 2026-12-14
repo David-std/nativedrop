@@ -66,6 +66,27 @@ func TestRestrictedSSH(t *testing.T) {
 	if got := call("nd-receive", ""); got["kind"] != "file" || got["data"] != data {
 		t.Fatal(got)
 	}
+	for _, name := range []string{"documento.pdf", "documento.docx", "imagen.png", "video.mp4"} {
+		raw := make([]byte, 1<<20)
+		for i := range raw {
+			raw[i] = byte(i % 251)
+		}
+		encoded := base64.StdEncoding.EncodeToString(raw)
+		call("nd-send-file", name+"\n"+encoded)
+		got := call("nd-receive", "")
+		if got["kind"] != "file" || got["name"] != name || got["data"] != encoded {
+			t.Fatalf("file round trip failed: %s", name)
+		}
+	}
+	b, err := SSHCall(context.Background(), addr, h.Token, key.PublicKey(), "nd-send-file", []byte("invalid.bin\n!!!"))
+	if err != nil {
+		t.Fatal("handled error surfaced as SSH failure", err)
+	}
+	var rejected map[string]any
+	if json.Unmarshal(b, &rejected) != nil || rejected["ok"] != false {
+		t.Fatal("expected structured rejection")
+	}
+
 	if _, e = SSHCall(context.Background(), addr, "wrong", key.PublicKey(), "nd-ping", nil); e == nil {
 		t.Fatal("wrong password accepted")
 	}

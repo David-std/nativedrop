@@ -5,7 +5,11 @@ import re
 import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAIR_FILE = "NativeDrop-pair-v5.json"
+PAIR_FILE = "NativeDrop-pair-v6.json"
+MAX_B64 = ((20 * 1024 * 1024 + 2) // 3) * 4
+SHORTCUTS_FOLDER = {"displayName": "Shortcuts",
+    "fileLocation": {"WFFileLocationType": "Shortcuts", "relativeSubpath": ""},
+    "filename": "Documents"}
 A = []
 
 def uid():
@@ -56,7 +60,10 @@ def begin(ref, code, compare=None):
     params = {"GroupingIdentifier": group, "WFControlFlowMode": 0, "WFCondition": code,
               "WFInput": {"Type": "Variable", "Variable": att(ref)}}
     if compare is not None:
-        params["WFConditionalActionString"] = tok(compare) if isinstance(compare, dict) else compare
+        if code in (0, 1, 2, 3):
+            params["WFNumberValue"] = compare
+        else:
+            params["WFConditionalActionString"] = tok(compare) if isinstance(compare, dict) else compare
     add("conditional", **params)
     return group
 
@@ -69,9 +76,40 @@ def end(group):
 def show(value):
     add("showresult", Text=tok(value) if isinstance(value, dict) else value)
 
+def notify(*parts):
+    add("notification", WFNotificationActionTitle="NativeDrop",
+        WFNotificationActionBody=tok(*parts) if any(isinstance(x, dict) for x in parts)
+        else "".join(parts), WFNotificationActionSound=False)
+
+def complete(message):
+    notify(message)
+    add("vibrate")
+
 def fail(message):
-    show(message)
+    notify(message)
     add("exit")
+
+def read_pair():
+    return out(add("documentpicker.open", WFFile=SHORTCUTS_FOLDER,
+                   WFGetFilePath=PAIR_FILE, WFShowFilePicker=False,
+                   WFFileErrorIfNotFound=False), "File")
+
+def count(ref, mode="Items"):
+    return out(add("count", Input=att(ref), WFCountType=mode), "Count")
+
+def finish_send(reply):
+    result = text(key(reply, "ok"))
+    msg = text(key(reply, "message"))
+    g = begin(result, 4, "true")
+    complete(msg)
+    otherwise(g)
+    # Some locales coerce booleans to 1/0 instead of true/false.
+    f = begin(result, 4, "1")
+    complete(msg)
+    otherwise(f)
+    notify(msg)
+    end(f)
+    end(g)
 
 def require(ref, message):
     g = begin(ref, 101)
@@ -111,12 +149,11 @@ def b64(ref, mode):
 
 add("comment", WFCommentActionText="NativeDrop. Conecta ambos dispositivos a tu red privada. "
     "Verifica la identidad SSH en Windows si iOS te lo solicita. "
-    "Para volver a vincular, elimina NativeDrop-pair-v5.json de la carpeta Shortcuts en Archivos.")
+    "Para volver a vincular, elimina NativeDrop-pair-v6.json de la carpeta Shortcuts en Archivos.")
 
 # Work with explicit text from the QR or stored file rather than dictionary
 # coercion through a named variable. Match the complete Windows JSON payload.
-saved = out(add("documentpicker.open", WFGetFilePath=PAIR_FILE,
-                WFShowFilePicker=False, WFFileErrorIfNotFound=False), "File")
+saved = read_pair()
 g = begin(saved, 100)
 setvar("PairingText", text(saved))
 otherwise(g)
@@ -157,8 +194,22 @@ g = begin(saved, 101)
 ping = text(ssh_raw("nd-ping"))
 require_match(ping, r'"ok"\s*:\s*true', "No se pudo confirmar la conexión con NativeDrop (ND-SSH-01).")
 config = text('{"h":"', var("Host"), '","k":"', var("PairKey"), '"}')
-add("documentpicker.save", WFInput=att(config), WFAskWhereToSave=False,
-    WFSaveFileOverwrite=True, WFFileDestinationPath=PAIR_FILE)
+named_config = out(add("setitemname", WFInput=att(config), WFName=PAIR_FILE,
+                       WFDontIncludeFileExtension=True), "Renamed Item")
+add("documentpicker.save", WFInput=att(named_config), WFFolder=SHORTCUTS_FOLDER,
+    WFAskWhereToSave=False, WFSaveFileOverwrite=True, WFFileDestinationPath=PAIR_FILE)
+# Read back the exact same location rather than assuming the save succeeded.
+check_file = read_pair()
+check_group = begin(check_file, 100)
+check_text = text(check_file)
+matches_saved = begin(check_text, 4, config)
+notify("Equipo vinculado.")
+otherwise(matches_saved)
+notify("Conectado, pero no se pudo recuperar la configuración guardada.")
+end(matches_saved)
+otherwise(check_group)
+notify("Conectado, pero no se pudo guardar la vinculación. Revisa la carpeta Shortcuts en Archivos.")
+end(check_group)
 end(g)
 
 group = uid()
@@ -167,9 +218,18 @@ titles = ["Enviar", "Recibir"]
 add(menu, GroupingIdentifier=group, WFControlFlowMode=0, WFMenuPrompt="NativeDrop", WFMenuItems=titles)
 
 add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[0])
-clip = out(add("getclipboard"), "Clipboard")
-require(clip, "No hay contenido para enviar.")
-# Compare against runtime-generated type names, not English or Spanish strings.
+shared_input = {"Type": "ExtensionInput"}
+g = begin(shared_input, 100)
+setvar("TransferItem", shared_input)
+otherwise(g)
+setvar("TransferItem", out(add("getclipboard"), "Clipboard"))
+end(g)
+clip = var("TransferItem")
+has_clip = begin(clip, 100)
+multiple = begin(count(clip), 2, 1)
+notify("Copia o comparte un solo elemento para enviar.")
+otherwise(multiple)
+# Compare against runtime-generated type names, independent of device language.
 clip_type = kind(clip)
 plain_type = kind(text("NativeDrop"))
 url_type = kind(out(add("url", WFURLActionURL="https://example.invalid/"), "URL"))
@@ -180,22 +240,41 @@ for known in (plain_type, url_type):
     end(g)
 g = begin(var("SendKind"), 4, "text")
 reply = ssh("nd-send-text", text(clip))
-show(key(reply, "message"))
+finish_send(reply)
 otherwise(g)
-filename = out(add("getitemname", WFInput=att(clip)), "Name")
-require(filename, "Copia un archivo individual para enviarlo.")
-payload = text(filename, "\n", b64(clip, "Encode"))
+filename = out(add("getitemname", WFInput=att(clip), WFGetWebPageTitle=False), "Name")
+has_name = begin(filename, 100)
+notify("Preparando archivo…")
+encoded = b64(clip, "Encode")
+has_data = begin(encoded, 100)
+too_large = begin(count(encoded, "Characters"), 2, MAX_B64)
+notify("El archivo supera el límite actual de 20 MiB.")
+otherwise(too_large)
+notify("Enviando archivo…")
+payload = text(filename, "\\n", encoded)
 reply = ssh("nd-send-file", payload)
-show(key(reply, "message"))
+finish_send(reply)
+end(too_large)
+otherwise(has_data)
+notify("No se pudo leer el archivo. Prueba compartirlo desde Archivos.")
+end(has_data)
+otherwise(has_name)
+notify("No se pudo identificar el archivo. Prueba compartirlo desde Archivos.")
+end(has_name)
 end(g)
+end(multiple)
+otherwise(has_clip)
+notify("No se detectó ningún elemento para enviar.")
+end(has_clip)
 
 add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[1])
+notify("Recibiendo…")
 reply = ssh("nd-receive")
 received_kind = text(key(reply, "kind"))
 g = begin(received_kind, 4, "text")
 content = text(key(reply, "text"))
 add("setclipboard", WFInput=att(content), WFLocalOnly=True)
-show("Listo para pegar.")
+complete("Texto listo para pegar.")
 otherwise(g)
 f = begin(received_kind, 4, "file")
 filename = key(reply, "name")
@@ -203,9 +282,9 @@ file_data = b64(key(reply, "data"), "Decode")
 renamed = out(add("setitemname", WFInput=att(file_data), WFName=tok(filename),
                   WFDontIncludeFileExtension=True), "Renamed Item")
 add("setclipboard", WFInput=att(renamed), WFLocalOnly=True)
-add("documentpicker.save", WFInput=att(renamed), WFAskWhereToSave=True)
+complete("Archivo recibido. Pégalo en una aplicación compatible.")
 otherwise(f)
-show(key(reply, "message"))
+notify(key(reply, "message"))
 end(f)
 end(g)
 add(menu, GroupingIdentifier=group, WFControlFlowMode=2)
@@ -213,8 +292,10 @@ add(menu, GroupingIdentifier=group, WFControlFlowMode=2)
 workflow = {"WFWorkflowClientVersion": "2600.0", "WFWorkflowMinimumClientVersion": 900,
             "WFWorkflowMinimumClientVersionString": "900",
             "WFWorkflowIcon": {"WFWorkflowIconStartColor": 4282601983, "WFWorkflowIconGlyphNumber": 59511},
-            "WFWorkflowImportQuestions": [], "WFWorkflowTypes": [],
-            "WFWorkflowInputContentItemClasses": [], "WFWorkflowHasShortcutInputVariables": False,
+            "WFWorkflowImportQuestions": [], "WFWorkflowTypes": ["ActionExtension"],
+            "WFWorkflowInputContentItemClasses": ["WFGenericFileContentItem", "WFImageContentItem",
+                "WFAVAssetContentItem", "WFPDFContentItem", "WFStringContentItem", "WFURLContentItem",
+                "WFRichTextContentItem"], "WFWorkflowHasShortcutInputVariables": True,
             "WFWorkflowActions": A, "WFWorkflowName": "NativeDrop"}
 
 def validate(actions):

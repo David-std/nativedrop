@@ -122,7 +122,7 @@ func (s *SSHServer) execute(ch ssh.Channel, op, remote string) uint32 {
 		raw, e := io.ReadAll(io.LimitReader(ch, wireLimit+1))
 		if e != nil || len(raw) > wireLimit {
 			_, _ = io.WriteString(ch, "{\"ok\":false,\"message\":\"Entrada demasiado grande o invalida\"}")
-			return 1
+			return 0
 		}
 		if op == "nd-send-text" {
 			body, _ = json.Marshal(map[string]string{"text": string(raw)})
@@ -130,7 +130,7 @@ func (s *SSHServer) execute(ch ssh.Channel, op, remote string) uint32 {
 			name, data, ok := strings.Cut(string(raw), "\n")
 			if !ok {
 				_, _ = io.WriteString(ch, "{\"ok\":false,\"message\":\"Archivo invalido\"}")
-				return 1
+				return 0
 			}
 			body, _ = json.Marshal(map[string]string{"name": strings.TrimSuffix(name, "\r"), "data": strings.TrimSpace(data)})
 		}
@@ -140,7 +140,7 @@ func (s *SSHServer) execute(ch ssh.Channel, op, remote string) uint32 {
 	rec := httptest.NewRecorder()
 	s.Handler.ServeHTTP(rec, req)
 	_, e := ch.Write(rec.Body.Bytes())
-	if e != nil || rec.Code != 200 {
+	if e != nil {
 		return 1
 	}
 	return 0
