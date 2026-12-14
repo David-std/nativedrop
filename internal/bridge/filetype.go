@@ -22,7 +22,7 @@ func recoveredFileNameAt(path, name string, now time.Time) string {
 	lower := strings.ToLower(name)
 	temporary := strings.HasPrefix(lower, "clipboard ") ||
 		strings.HasPrefix(lower, "portapapeles ") ||
-		lower == "archivo recibido"
+		lower == "archivo recibido" || name == "COPY_"
 	if !temporary && filepath.Ext(name) != "" {
 		return name
 	}

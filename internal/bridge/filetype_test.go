@@ -25,6 +25,10 @@ func TestRecoveredFileName(t *testing.T) {
 		{"unknown.custom", []byte{1, 2, 3}, "unknown.custom"},
 		{"Clipboard 14.12", []byte{1, 2, 3}, "COPY_261214_093015"},
 		{"Archivo recibido", []byte("%PDF-1.7"), "COPY_261214_093015.pdf"},
+		{"COPY_", []byte("%PDF-1.7"), "COPY_261214_093015.pdf"},
+		{"COPY_", []byte{1, 2, 3}, "COPY_261214_093015"},
+		{"COPY.pdf", []byte("%PDF-1.7"), "COPY.pdf"},
+		{"COPY_261214_093015.zip", []byte{1, 2, 3}, "COPY_261214_093015.zip"},
 		{"Clipboard 14.12.pdf", []byte("%PDF-1.7"), "COPY_261214_093015.pdf"},
 	} {
 		if err := os.WriteFile(file, tc.data, 0600); err != nil {

@@ -215,12 +215,13 @@ def file_name(ref):
     end(still_synthetic)
     end(synthetic)
     # When all available metadata is synthetic, let Windows infer the type
-    # from the verified bytes. No claim to recover an unavailable name.
+    # from the verified bytes and assign COPY_YYMMDD_HHMMSS. COPY_ is
+    # the fallback marker, not a recovered filename.
     missing = begin(var("TransferName"), 101)
-    setvar("TransferName", text("Archivo recibido"))
+    setvar("TransferName", text("COPY_"))
     end(missing)
     synthetic = begin(temporary_name(var("TransferName")), 100)
-    setvar("TransferName", text("Archivo recibido"))
+    setvar("TransferName", text("COPY_"))
     end(synthetic)
     return var("TransferName")
 
