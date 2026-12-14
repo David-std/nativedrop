@@ -4,15 +4,15 @@ Transfer clipboard content between Windows and iPhone over your local network. C
 
 [Download for Windows](https://github.com/David-std/nativedrop/releases/download/v0.3.0-alpha/NativeDrop.exe) · [Get the iPhone shortcut](https://github.com/David-std/nativedrop/releases/download/v0.3.0-alpha/NativeDrop.shortcut)
 
-## Preview
-
-<p>
-  <img src="assets/screenshots/welcome.png" width="48%" alt="NativeDrop welcome screen">
-  <img src="assets/screenshots/pairing.png" width="48%" alt="NativeDrop pairing screen">
+<p align="center">
+  <img src="assets/screenshots/shortcut.webp" width="340" alt="NativeDrop in Apple Shortcuts">
 </p>
 
-<p>
-  <img src="assets/screenshots/shortcut.webp" width="240" alt="NativeDrop in Apple Shortcuts">
+## Windows app
+
+<p align="center">
+  <img src="assets/screenshots/welcome.png" width="48%" alt="NativeDrop welcome screen">
+  <img src="assets/screenshots/pairing.png" width="48%" alt="NativeDrop pairing screen">
 </p>
 
 ## Getting started
