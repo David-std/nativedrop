@@ -81,7 +81,7 @@ def notify(*parts):
         else "".join(parts), WFNotificationActionSound=False)
 
 def complete(message):
-    notify(message)
+    # Let iOS present its own completion indicator; vibrate only on success.
     add("vibrate")
 
 def fail(message):
@@ -106,7 +106,7 @@ def finish_send(reply):
     f = begin(result, 4, "1")
     complete(msg)
     otherwise(f)
-    notify(msg)
+    show(msg)
     end(f)
     end(g)
 
@@ -252,7 +252,7 @@ check_file = read_pair()
 check_group = begin(check_file, 100)
 check_text = text(check_file)
 matches_saved = begin(check_text, 4, config)
-notify("Equipo vinculado.")
+add("comment", WFCommentActionText="Vinculación guardada correctamente.")
 otherwise(matches_saved)
 notify("Conectado, pero no se pudo recuperar la configuración guardada.")
 end(matches_saved)
@@ -296,6 +296,7 @@ for known in (plain_type, url_type):
     setvar("SendKind", text("text"))
     end(g)
 g = begin(var("SendKind"), 4, "text")
+notify("Enviando…")
 reply = ssh("nd-send-text", text(clip))
 finish_send(reply)
 otherwise(g)
@@ -317,12 +318,11 @@ add("comment", WFCommentActionText="Conservar los bytes copiados y recuperar la 
 add(menu, GroupingIdentifier=choice, WFControlFlowMode=2)
 end(lost_name)
 has_name = begin(filename, 100)
-notify("Preparando archivo…")
+notify("Enviando…")
 digest = text(sha256(clip))
 require_match(digest, r"^[0-9A-Fa-f]{64}$",
               "No se pudo comprobar el archivo. Intenta compartirlo desde Archivos.")
 name_token = filename_token(text(filename))
-notify("Enviando ", filename, "…")
 # File data goes straight into SSH stdin, with no Text/Base64 conversion.
 reply = ssh(tok("nd-upload ", digest, " ", name_token), clip)
 finish_send(reply)
