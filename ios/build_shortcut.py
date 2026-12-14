@@ -366,7 +366,7 @@ end(direction)
 
 workflow = {"WFWorkflowClientVersion": "2600.0", "WFWorkflowMinimumClientVersion": 900,
             "WFWorkflowMinimumClientVersionString": "900",
-            "WFWorkflowIcon": {"WFWorkflowIconStartColor": 4282601983, "WFWorkflowIconGlyphNumber": 59511},
+            "WFWorkflowIcon": {"WFWorkflowIconStartColor": 431817727, "WFWorkflowIconGlyphNumber": 59846},
             "WFWorkflowImportQuestions": [], "WFWorkflowTypes": ["ActionExtension"],
             "WFWorkflowInputContentItemClasses": ["WFFileContentItem", "WFGenericFileContentItem", "WFImageContentItem",
                 "WFAVAssetContentItem", "WFPDFContentItem", "WFStringContentItem", "WFURLContentItem",
