@@ -29,4 +29,4 @@ Windows stores its ECDSA host key and pairing secret in user-scoped DPAPI files 
 
 ## Distribution
 
-The Go executable and generated Apple Shortcut are independent release artifacts in dist/. The shortcut requires Apple signing on macOS. The executable is not tracked in Git. ios/NativeDrop.shortcut is a generated copy for testing, not signed. The preview modes use fictional pairing data and do not start the receiver.
+The Windows executable and signed Apple Shortcut are distributed through GitHub Releases. Local builds produce an executable and unsigned shortcut in dist/. The shortcut in ios/ is the generated unsigned workflow. Windows preview modes use demonstration pairing data and do not start the receiver.
