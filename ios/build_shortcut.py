@@ -154,11 +154,21 @@ def item_name(ref):
     return text(out(add("getitemname", WFInput=att(ref), WFGetWebPageTitle=False), "Name"))
 
 def file_detail(ref, detail):
-    return text(out(add("properties.files", WFFolder=att(ref), WFInput=att(ref),
-                        WFContentItemPropertyName=detail), detail))
+    return text(out(add("properties.files", WFInput=att(ref),
+                        WFContentItemPropertyName=detail), "Details of Files"))
+
+TEMPORARY_NAME_PATTERN = r"(?i)^(?:(?:Clipboard|Portapapeles)(?:\s|$)|(?:PDF File|Archivo PDF|File|Image|Imagen|Archivo recibido)(?:\.[a-z0-9]{1,10})?$)"
+
+# Test the actual iOS-generated names, including the observed narrow no-break space.
+for temporary in ("Clipboard dic 14, 2026, 2.20 a.m.",
+                  "Clipboard dic 14, 2026, 2.20 a.m.",
+                  "Portapapeles 14.12", "PDF File.pdf", "Archivo recibido.zip"):
+    assert re.search(TEMPORARY_NAME_PATTERN, temporary), temporary
+for original in ("Informe final.pdf", "proyecto.zip", "foto vacaciones.jpg", "ClipboardManager.zip"):
+    assert not re.search(TEMPORARY_NAME_PATTERN, original), original
 
 def temporary_name(ref):
-    return out(add("text.match", WFMatchTextPattern=r"(?i)^(?:Clipboard|Portapapeles)(?:\\s|$)|^(?:PDF File|Archivo PDF|File)$",
+    return out(add("text.match", WFMatchTextPattern=TEMPORARY_NAME_PATTERN,
                    WFMatchTextCaseSensitive=False, text=tok(ref)), "Matches")
 
 def file_name(ref):
@@ -298,7 +308,7 @@ options = ["Seleccionar archivo original", "Enviar copia"]
 add(menu, GroupingIdentifier=choice, WFControlFlowMode=0,
     WFMenuPrompt="iOS no conservó el nombre original.", WFMenuItems=options)
 add(menu, GroupingIdentifier=choice, WFControlFlowMode=1, WFMenuItemTitle=options[0])
-selected = out(add("file.select", SelectMultiple=False), "File")
+selected = out(add("file.select", WFPickingMode="Files", SelectMultiple=False), "File")
 require(selected, "No se seleccionó ningún archivo.")
 setvar("TransferItem", selected)
 setvar("TransferName", item_name(selected))
@@ -407,6 +417,11 @@ def validate(actions):
              and a["WFWorkflowActionParameters"]["WFControlFlowMode"] == 0]
     assert menus == [["Enviar", "Recibir"], ["Seleccionar archivo original", "Enviar copia"]]
     assert sum(a["WFWorkflowActionIdentifier"].endswith("file.select") for a in actions) == 1
+    patterns = [a["WFWorkflowActionParameters"].get("WFMatchTextPattern")
+                for a in actions if a["WFWorkflowActionIdentifier"].endswith("text.match")]
+    assert TEMPORARY_NAME_PATTERN in patterns
+    assert re.search(TEMPORARY_NAME_PATTERN, "Clipboard dic 14, 2026, 2.20 a.m.")
+    assert not re.search(TEMPORARY_NAME_PATTERN, "Proyecto final.zip")
     assert any(a["WFWorkflowActionIdentifier"].endswith("properties.files")
                and a["WFWorkflowActionParameters"]["WFContentItemPropertyName"] == "Name"
                for a in actions)
