@@ -28,10 +28,22 @@ func TestBinaryCommands(t *testing.T) {
 			t.Fatal("valid metadata rejected", name)
 		}
 	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		for _, quote := range []string{"", "'", string(rune(34))} {
+			name := "archivo prueba.zip"
+			cmd, ok := parseFileCommand("nd-upload " + quote + hash + quote + " " + quote + enc.EncodeToString([]byte(name)) + quote)
+			if !ok || cmd.name != name || cmd.digest != hash {
+				t.Fatal("compatible metadata rejected")
+			}
+			if _, ok := parseFileCommand("nd-upload " + quote + hash + quote + " " + quote + enc.EncodeToString([]byte("../outside")) + quote); ok {
+				t.Fatal("unsafe name accepted")
+			}
+		}
+	}
+
 	for _, invalid := range []string{
 		"nd-upload", "nd-download bad", "nd-download " + hash + " extra",
 		"nd-upload " + hash + " " + base64.StdEncoding.EncodeToString([]byte("../outside")),
-		"nd-upload " + hash + " " + base64.StdEncoding.EncodeToString([]byte("CON.txt")),
 		"nd-upload " + hash + " " + base64.StdEncoding.EncodeToString([]byte("a\\b")),
 		"nd-receive-info extra", "whoami", "nd-upload " + hash + " !!!",
 	} {
@@ -141,5 +153,26 @@ func TestBinaryTransfer(t *testing.T) {
 	var info map[string]any
 	if e = json.Unmarshal(out, &info); e != nil || info["kind"] != "text" || info["text"] != "hola" {
 		t.Fatal(info, e)
+	}
+}
+
+func TestWindowsFileName(t *testing.T) {
+	for original, want := range map[string]string{
+		"Report: final.pdf": "Report_ final.pdf",
+		"a?.zip":            "a_.zip",
+		".hidden.pdf":       "hidden.pdf",
+		"test.pdf. ":        "test.pdf",
+		"CON.txt":           "_CON.txt",
+		"normal.pdf":        "normal.pdf",
+	} {
+		got, ok := windowsFileName(original)
+		if !ok || got != want || !ValidName(got) {
+			t.Fatalf("normalize %q = %q, %v; want %q", original, got, ok, want)
+		}
+	}
+	for _, original := range []string{"../a.pdf", "a\\b.pdf", "..", ".", "", "a" + string(rune(0)) + ".pdf"} {
+		if _, ok := windowsFileName(original); ok {
+			t.Fatalf("unsafe name accepted: %q", original)
+		}
 	}
 }

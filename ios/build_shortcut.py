@@ -149,6 +149,42 @@ def filename_token(ref):
 def sha256(ref):
     return out(add("hash", WFHashType="SHA256", WFInput=att(ref)), "Hash")
 
+# Get the name of the native content item, not a textual representation of it.
+def item_name(ref):
+    return text(out(add("getitemname", WFInput=att(ref), WFGetWebPageTitle=False), "Name"))
+
+def file_detail(ref, detail):
+    return text(out(add("properties.files", WFFolder=att(ref), WFInput=att(ref),
+                        WFContentItemPropertyName=detail), detail))
+
+def temporary_name(ref):
+    return out(add("text.match", WFMatchTextPattern=r"(?i)^(?:Clipboard|Portapapeles)(?:\\s|$)|^(?:PDF File|Archivo PDF|File)$",
+                   WFMatchTextCaseSensitive=False, text=tok(ref)), "Matches")
+
+def file_name(ref):
+    # Get Name keeps the extension on native shared/selected files.
+    # Only try the additional file property when the provider returned a
+    # temporary clipboard name. Never fabricate an original filename.
+    setvar("TransferName", item_name(ref))
+    synthetic = begin(temporary_name(var("TransferName")), 100)
+    detail = file_detail(ref, "Name")
+    present = begin(detail, 100)
+    meaningful = begin(temporary_name(detail), 101)
+    setvar("TransferName", detail)
+    extension = file_detail(ref, "File Extension")
+    has_extension = begin(extension, 100)
+    suffix = text(".", extension)
+    already = begin(var("TransferName"), 9, suffix)
+    otherwise(already)
+    setvar("TransferName", text(var("TransferName"), suffix))
+    end(already)
+    end(has_extension)
+    end(meaningful)
+    end(present)
+    end(synthetic)
+    return var("TransferName")
+
+
 
 add("comment", WFCommentActionText="NativeDrop. Conecta ambos dispositivos a tu red privada. "
     "Verifica la identidad SSH en Windows si iOS te lo solicita. "
@@ -215,18 +251,26 @@ notify("Conectado, pero no se pudo guardar la vinculación. Revisa la carpeta Sh
 end(check_group)
 end(g)
 
+# Native share sheet passes the actual file with its metadata. No menu is
+# needed when the user explicitly shares a file to NativeDrop.
+shared_input = {"Type": "ExtensionInput"}
+shared = begin(shared_input, 100)
+setvar("TransferItem", shared_input)
+setvar("Direction", text("send"))
+otherwise(shared)
 group = uid()
 menu = "choosefrommenu"
 titles = ["Enviar", "Recibir"]
 add(menu, GroupingIdentifier=group, WFControlFlowMode=0, WFMenuPrompt="NativeDrop", WFMenuItems=titles)
-
 add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[0])
-shared_input = {"Type": "ExtensionInput"}
-g = begin(shared_input, 100)
-setvar("TransferItem", shared_input)
-otherwise(g)
 setvar("TransferItem", out(add("getclipboard"), "Clipboard"))
-end(g)
+setvar("Direction", text("send"))
+add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[1])
+setvar("Direction", text("receive"))
+add(menu, GroupingIdentifier=group, WFControlFlowMode=2)
+end(shared)
+
+direction = begin(var("Direction"), 4, "send")
 clip = var("TransferItem")
 has_clip = begin(clip, 100)
 multiple = begin(count(clip), 2, 1)
@@ -245,7 +289,23 @@ g = begin(var("SendKind"), 4, "text")
 reply = ssh("nd-send-text", text(clip))
 finish_send(reply)
 otherwise(g)
-filename = out(add("getitemname", WFInput=att(clip), WFGetWebPageTitle=False), "Name")
+filename = file_name(clip)
+# iOS may have erased the name when copying. Offer the original file picker
+# only in this case; normal files still transfer without a second menu.
+lost_name = begin(temporary_name(filename), 100)
+choice = uid()
+options = ["Seleccionar archivo original", "Enviar copia"]
+add(menu, GroupingIdentifier=choice, WFControlFlowMode=0,
+    WFMenuPrompt="iOS no conservó el nombre original.", WFMenuItems=options)
+add(menu, GroupingIdentifier=choice, WFControlFlowMode=1, WFMenuItemTitle=options[0])
+selected = out(add("file.select", SelectMultiple=False), "File")
+require(selected, "No se seleccionó ningún archivo.")
+setvar("TransferItem", selected)
+setvar("TransferName", item_name(selected))
+add(menu, GroupingIdentifier=choice, WFControlFlowMode=1, WFMenuItemTitle=options[1])
+add("comment", WFCommentActionText="Conservar los bytes copiados y recuperar la extensión en Windows.")
+add(menu, GroupingIdentifier=choice, WFControlFlowMode=2)
+end(lost_name)
 has_name = begin(filename, 100)
 notify("Preparando archivo…")
 digest = text(sha256(clip))
@@ -265,7 +325,7 @@ otherwise(has_clip)
 notify("No se detectó ningún elemento para enviar.")
 end(has_clip)
 
-add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[1])
+otherwise(direction)
 notify("Recibiendo…")
 reply = ssh("nd-receive-info")
 received_kind = text(key(reply, "kind"))
@@ -292,13 +352,13 @@ otherwise(f)
 notify(key(reply, "message"))
 end(f)
 end(g)
-add(menu, GroupingIdentifier=group, WFControlFlowMode=2)
+end(direction)
 
 workflow = {"WFWorkflowClientVersion": "2600.0", "WFWorkflowMinimumClientVersion": 900,
             "WFWorkflowMinimumClientVersionString": "900",
             "WFWorkflowIcon": {"WFWorkflowIconStartColor": 4282601983, "WFWorkflowIconGlyphNumber": 59511},
             "WFWorkflowImportQuestions": [], "WFWorkflowTypes": ["ActionExtension"],
-            "WFWorkflowInputContentItemClasses": ["WFGenericFileContentItem", "WFImageContentItem",
+            "WFWorkflowInputContentItemClasses": ["WFFileContentItem", "WFGenericFileContentItem", "WFImageContentItem",
                 "WFAVAssetContentItem", "WFPDFContentItem", "WFStringContentItem", "WFURLContentItem",
                 "WFRichTextContentItem"], "WFWorkflowHasShortcutInputVariables": True,
             "WFWorkflowActions": A, "WFWorkflowName": "NativeDrop"}
@@ -345,7 +405,11 @@ def validate(actions):
     menus = [a["WFWorkflowActionParameters"]["WFMenuItems"] for a in actions
              if a["WFWorkflowActionIdentifier"].endswith("choosefrommenu")
              and a["WFWorkflowActionParameters"]["WFControlFlowMode"] == 0]
-    assert menus == [["Enviar", "Recibir"]]
+    assert menus == [["Enviar", "Recibir"], ["Seleccionar archivo original", "Enviar copia"]]
+    assert sum(a["WFWorkflowActionIdentifier"].endswith("file.select") for a in actions) == 1
+    assert any(a["WFWorkflowActionIdentifier"].endswith("properties.files")
+               and a["WFWorkflowActionParameters"]["WFContentItemPropertyName"] == "Name"
+               for a in actions)
     # File transfer must pass native content, not a text serialization.
     ssh_actions = [a["WFWorkflowActionParameters"] for a in actions
                    if a["WFWorkflowActionIdentifier"].endswith("runsshscript")]

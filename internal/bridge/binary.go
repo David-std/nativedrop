@@ -31,36 +31,96 @@ type fileCommand struct {
 	name      string
 }
 
+// Shortcuts may quote interpolated script fields. Remove only one balanced
+// pair of quotes; all decoded metadata must still pass the same validation.
+func metadataToken(v string) string {
+	if len(v) >= 2 && ((v[0] == 39 && v[len(v)-1] == 39) || (v[0] == 34 && v[len(v)-1] == 34)) {
+		return v[1 : len(v)-1]
+	}
+	return v
+}
+
+func decodeFileName(token string) ([]byte, error) {
+	for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if decoded, err := encoding.Strict().DecodeString(metadataToken(token)); err == nil {
+			return decoded, nil
+		}
+	}
+	return nil, errors.New("filename encoding")
+}
+
 func parseFileCommand(command string) (fileCommand, bool) {
+	c, reason := inspectFileCommand(command)
+	return c, reason == ""
+}
+
+// The diagnostic reason contains lengths and validation categories only.
+// Adapt an individual file name to Windows without interpreting it as a path.
+func windowsFileName(name string) (string, bool) {
+	if name == "" || strings.ContainsAny(name, "/\\") ||
+		strings.IndexFunc(name, func(r rune) bool { return r < 32 }) >= 0 {
+		return "", false
+	}
+	if name == "." || name == ".." {
+		return "", false
+	}
+	name = strings.Map(func(r rune) rune {
+		if strings.ContainsRune("<>:\"|?*", r) {
+			return '_'
+		}
+		return r
+	}, name)
+	name = strings.Trim(name, ". ")
+	if name == "" {
+		return "", false
+	}
+	if reserved.MatchString(name) {
+		name = "_" + name
+	}
+	if !ValidName(name) {
+		return "", false
+	}
+	return name, true
+}
+
+func inspectFileCommand(command string) (fileCommand, string) {
 	if len(command) > 1200 {
-		return fileCommand{}, false
+		return fileCommand{}, "metadata too long"
 	}
 	parts := strings.Fields(command)
 	if len(parts) == 0 {
-		return fileCommand{}, false
+		return fileCommand{}, "empty command"
 	}
 	c := fileCommand{operation: parts[0]}
 	if c.operation == "nd-receive-info" && len(parts) == 1 {
-		return c, true
+		return c, ""
 	}
 	if (c.operation == "nd-upload" && len(parts) != 3) ||
 		(c.operation == "nd-download" && len(parts) != 2) ||
 		(c.operation != "nd-upload" && c.operation != "nd-download") {
-		return fileCommand{}, false
+		return fileCommand{}, "command or field count"
 	}
-	digest, err := hex.DecodeString(parts[1])
+	token := metadataToken(parts[1])
+	digest, err := hex.DecodeString(token)
 	if err != nil || len(digest) != sha256.Size {
-		return fileCommand{}, false
+		return fileCommand{}, fmt.Sprintf("digest format: token_bytes=%d decoded_bytes=%d hex_ok=%t", len(token), len(digest), err == nil)
 	}
 	c.digest = hex.EncodeToString(digest)
 	if c.operation == "nd-upload" {
-		name, err := base64.StdEncoding.Strict().DecodeString(parts[2])
-		if err != nil || !utf8.Valid(name) || !ValidName(string(name)) {
-			return fileCommand{}, false
+		name, err := decodeFileName(parts[2])
+		if err != nil {
+			return fileCommand{}, fmt.Sprintf("filename encoding: token_bytes=%d", len(parts[2]))
 		}
-		c.name = string(name)
+		if !utf8.Valid(name) {
+			return fileCommand{}, fmt.Sprintf("filename is not UTF-8: decoded_bytes=%d", len(name))
+		}
+		clean, ok := windowsFileName(string(name))
+		if !ok {
+			return fileCommand{}, fmt.Sprintf("filename rejected: decoded_bytes=%d", len(name))
+		}
+		c.name = clean
 	}
-	return c, true
+	return c, ""
 }
 
 // Each successful chunk renews the idle deadline, but never the hard limit.
@@ -137,6 +197,9 @@ func (s *SSHServer) upload(stream *binaryStream, cmd fileCommand) uint32 {
 	// One small reusable buffer regardless of file size.
 	limited := &io.LimitedReader{R: stream, N: MaxFileBytes + 1}
 	n, err := io.CopyBuffer(io.MultiWriter(f, h), limited, make([]byte, streamBuffer))
+	if s.Report != nil {
+		s.Report(fmt.Sprintf("Binary input bytes=%d read_ok=%t", n, err == nil))
+	}
 	closeErr := f.Close()
 	if n > MaxFileBytes {
 		return jsonReply(stream, false, "El archivo supera el límite de 512 MiB.")
@@ -145,10 +208,29 @@ func (s *SSHServer) upload(stream *binaryStream, cmd fileCommand) uint32 {
 		return jsonReply(stream, false, "Transferencia interrumpida. Inténtalo nuevamente.")
 	}
 	if hex.EncodeToString(h.Sum(nil)) != cmd.digest {
+		if s.Report != nil {
+			s.Report("Binary integrity mismatch")
+		}
 		return jsonReply(stream, false, "El archivo no llegó íntegro. Intenta compartirlo desde Archivos.")
+	}
+	// Clipboard providers sometimes discard the original filename. Infer a
+	// supported extension from the verified bytes, not the transient name.
+	if name := recoveredFileName(path, cmd.name); name != cmd.name {
+		renamed := filepath.Join(dir, name)
+		if err = os.Rename(path, renamed); err != nil {
+			return jsonReply(stream, false, "No se pudo preparar el nombre del archivo.")
+		}
+		path = renamed
 	}
 	s.Handler.mu.Lock()
 	err = s.Handler.Clip.SetFile(path)
+	if s.Report != nil {
+		s.Report(fmt.Sprintf("Binary clipboard write_ok=%t", err == nil))
+		if err == nil {
+			readback, readErr := s.Handler.Clip.File()
+			s.Report(fmt.Sprintf("Binary clipboard readback_ok=%t", readErr == nil && readback == path))
+		}
+	}
 	s.Handler.mu.Unlock()
 	if err != nil {
 		return jsonReply(stream, false, "No se pudo preparar el portapapeles de Windows.")

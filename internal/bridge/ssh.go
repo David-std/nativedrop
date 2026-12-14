@@ -62,6 +62,9 @@ func (s *SSHServer) connection(c net.Conn) {
 		return
 	}
 	defer conn.Close()
+	if s.Report != nil {
+		s.Report("SSH authenticated")
+	}
 	go ssh.DiscardRequests(reqs)
 	// Exactly one session and one exec per connection; no shell, pty, subsystem, forwarding.
 	for incoming := range chs {
@@ -86,6 +89,21 @@ func (s *SSHServer) connection(c net.Conn) {
 					return
 				}
 				op := strings.TrimSpace(m.Command)
+				if s.Report != nil {
+					fields := strings.Fields(op)
+					label := "unknown"
+					if len(fields) > 0 {
+						switch fields[0] {
+						case "nd-upload", "nd-download", "nd-receive-info", "nd-send-text", "nd-send-file", "nd-receive", "nd-receive-text", "nd-receive-file", "nd-ping", "nd-stop":
+							label = fields[0]
+						}
+					}
+					_, reason := inspectFileCommand(op)
+					s.Report(fmt.Sprintf("SSH exec category=%s fields=%d command_bytes=%d binary_metadata_valid=%t", label, len(fields), len(op), reason == ""))
+					if (label == "nd-upload" || label == "nd-download") && reason != "" {
+						s.Report("Binary metadata rejected: " + reason)
+					}
+				}
 				if command, ok := parseFileCommand(op); ok {
 					_ = r.Reply(true, nil)
 					status := s.fileCommand(ch, c, command)
@@ -146,6 +164,9 @@ func (s *SSHServer) execute(ch ssh.Channel, op, remote string) uint32 {
 	req.RemoteAddr = remote
 	rec := httptest.NewRecorder()
 	s.Handler.ServeHTTP(rec, req)
+	if s.Report != nil {
+		s.Report(fmt.Sprintf("SSH legacy result operation=%s http_status=%d", op, rec.Code))
+	}
 	_, e := ch.Write(rec.Body.Bytes())
 	if e != nil {
 		return 1

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Preserve original native file names through Share Sheet input; offer the file picker when the clipboard provider has discarded the name. Recover recognizable extensions on Windows and normalize incompatible filename characters.
 - Stream files directly over restricted SSH, without Base64 file conversion; 512 MiB server-side cap, SHA-256 integrity checks, bounded buffers and transfer deadlines.
 - Added byte-for-byte binary round-trip tests up to 64 MiB; physical iPhone binary acceptance pending.
 - Automatic first-run QR pairing and a two-action Enviar/Recibir menu.
