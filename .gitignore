@@ -4,5 +4,11 @@ __pycache__/
 *.pyc
 *.exe
 *.shortcut
-pair.key
-NativeDrop-pair.txt
+*.dpapi
+*.pem
+*.key
+NativeDrop-pair*.txt
+NativeDrop-Trust.cer
+startup.log
+Thumbs.db
+.DS_Store

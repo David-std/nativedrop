@@ -1,17 +1,22 @@
 # Acceptance checklist
 
-## Automated
-- `go test ./...` tests protocol round-trips with fake clipboard, Unicode, byte identity, bad names, invalid credentials and cross-origin rejection; QR PNG generation.
-- `python ios/build_shortcut.py` validates binary plist and action references.
-- Windows target builds as GUI executable; on Windows, repeat Go tests.
+## Automated checks
 
-## First installation (manual)
-- Double-click the EXE: first-run confirmation before creating files or starting a listener. Cancel leaves no receiver or startup entry.
-- Accept: a QR appears. Windows may prompt for firewall permission; allow Private only. If firewall is blocked, pairing cannot work.
-- Verify QR scans, pairing is saved, and rerunning shortcut works without entering IP or username.
-- Test text in both directions including accents, emoji and newlines; paste into Notepad / Notes.
-- Test a 1 KB PDF or text file in both directions; compare filename and SHA256. In iOS, confirm the saved file even if pasting into an arbitrary app is unsupported.
-- Close setup, repeat text; reopen and stop, verify requests fail. Optional startup must require opt-in.
-- Check DHCP IP change and re-pair; reject oversized files and unauthenticated requests.
+- `go test ./...`: Unicode and file-byte round trips using a fake clipboard; invalid credentials, names and requests; QR generation; restricted SSH and rejected host keys, arbitrary commands, shells and forwarding.
+- `python ios/build_shortcut.py`: binary plist parsing and action reference validation (not iOS runtime validation).
+- Windows GUI executable build. The CI workflow builds and uploads unsigned artifacts.
+- `powershell -ExecutionPolicy Bypass -File scripts/capture-preview.ps1`: capture the welcome and pairing preview windows from the built executable. These use fictional pairing data and start no listener.
 
-Actual Windows clipboard, firewall, installation UI, iOS import, permission flow and end-to-end transfer are pending physical-device acceptance.
+## Manual acceptance on Windows and iPhone
+
+- First-run welcome opens and cancel does not start a receiver.
+- Select Comenzar; allow private network access if Windows asks. QR appears.
+- Import the signed shortcut on iOS and select Vincular PC. Scan the QR; verify the host identity if prompted.
+- Rerun the shortcut without entering the address or credentials.
+- Transfer accented text, emoji and multiline text both ways; paste into Notes and Notepad.
+- Transfer a small individual file both ways; confirm filename, contents and actual iOS save/clipboard behavior.
+- Close the setup window and repeat transfers. Reopen and stop; verify the previous pairing no longer works.
+- Test optional startup and re-pairing after a local IP change. Reject oversized files and unauthorized requests.
+- Review the UI at different Windows display scales and check keyboard access.
+
+The Windows build, protocol tests and real preview captures at 150% scaling have been verified. Complete first-run, firewall and physical iPhone end-to-end acceptance remain pending.

@@ -1,7 +1,21 @@
-# Security and privacy
+# Security
 
-Experimental trusted-LAN alpha only. The pairing URL is a bearer credential, not a cryptographic channel: anyone who captures HTTP traffic may recover it and read or change clipboard contents. Do not use with sensitive information or on public/shared networks. No cloud service is used. Use private-profile firewall access only, never router port forwarding. Do not share QR screenshots or pairing files. Close the receiver with the stop button after testing.
+NativeDrop is an experimental alpha intended for trusted private local networks. Do not expose its receiver to the internet or configure router port forwarding.
 
-The server restricts requests to local IPv4 subnets/loopback, requires the randomly generated 128-bit token, rejects browser Origin headers, caps JSON/file sizes and rejects unsafe Windows filenames. These measures do not protect against a malicious local peer that intercepts the token. The cache is not encrypted, and file retention is manual. The app does not monitor clipboard history but can read/write the current clipboard on authenticated requests.
+## Current design
 
-Before public release: implement an authenticated encrypted transport with a usable iOS trust flow, pairing expiry/revocation, robust firewall/profile restriction, cache retention limits, safe updates, signed Windows release, and real-device test coverage. Report security issues privately to the repository owner once a contact is established. Do not publish active pairing credentials in issues or logs.
+- SSH encryption via Go's SSH implementation; no externally reachable HTTP server and no custom cryptographic protocol.
+- Persistent ECDSA host key and random 128-bit pairing secret, protected at rest on Windows using user-scoped DPAPI.
+- The QR code contains the local address and pairing secret. Treat it and the saved iOS pairing file as sensitive. Never publish a live QR.
+- Only the NativeDrop user and fixed transfer operations are accepted. Interactive shells, arbitrary commands, PTYs, subsystems and forwarding are rejected. The stop operation is restricted to loopback.
+- Source addresses must belong to a local private IPv4 subnet (or loopback); requests and files have size limits. File names are validated and clipboard access is serialized.
+
+Verify the SSH identity if iOS prompts. Never accept an unexpected identity change without checking the Windows app. The behavior of the iOS SSH action and its trust persistence are pending real-device verification.
+
+Closing the window does not revoke access. Use **Detener** to stop the receiver and invalidate the current pairing. A paired client can read or replace the current clipboard by invoking the supported operations.
+
+## Limitations
+
+The shortcut stores its pairing data in a file; it is not backed by a dedicated iOS Keychain integration. Received files remain in the user's local NativeDrop directory and are not separately encrypted by the app. Device-specific credentials, retention quotas, stronger abuse controls, automatic address discovery, signed release artifacts and an independent security review are pending.
+
+Do not use this alpha for sensitive data until end-to-end validation and security review are complete. Report security concerns privately when a project contact is established; do not include pairing secrets or live QR codes in public issues.

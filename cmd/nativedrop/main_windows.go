@@ -5,28 +5,35 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"io"
-	"nativedrop/internal/bridge"
-	"nativedrop/internal/qr"
+	"log"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf16"
 	"unsafe"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/windows"
+	"nativedrop/internal/bridge"
 )
 
 const app = "NativeDrop"
+const pairFile = "pair-v3.dpapi"
+const hostFile = "host-v3.dpapi"
 
 func main() {
+	enableDPI()
 	if e := run(); e != nil {
+		logError(e)
 		if len(os.Args) == 1 {
 			message(e.Error())
 		}
@@ -36,13 +43,7 @@ func main() {
 func message(s string) {
 	a, _ := syscall.UTF16PtrFromString(s)
 	b, _ := syscall.UTF16PtrFromString(app)
-	u.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(a)), uintptr(unsafe.Pointer(b)), 0x10)
-}
-func confirm() bool {
-	a, _ := syscall.UTF16PtrFromString("Instalar NativeDrop para tu usuario?\n\nPermite copiar y pegar entre tu iPhone y esta PC por red local. Es una version alpha: HTTP no cifrado. Usala solo en tu red privada de confianza.\n\nNo requiere cuenta ni permisos de administrador. Windows puede pedir permiso de firewall. Marca solo Redes privadas.")
-	b, _ := syscall.UTF16PtrFromString(app)
-	r, _, _ := u.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(a)), uintptr(unsafe.Pointer(b)), 0x124)
-	return r == 6
+	u.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(a)), uintptr(unsafe.Pointer(b)), 0x10010)
 }
 func cmd(name string, args ...string) *exec.Cmd {
 	c := exec.Command(name, args...)
@@ -97,30 +98,141 @@ func allowed(ip net.IP) bool {
 	}
 	return false
 }
-func config(root string) (string, error) {
-	p := filepath.Join(root, "pair.key")
-	if b, e := os.ReadFile(p); e == nil && len(b) == 32 {
-		return string(b), nil
+func logError(e error) {
+	root := filepath.Join(os.Getenv("LOCALAPPDATA"), app)
+	_ = os.MkdirAll(root, 0700)
+	f, err := os.OpenFile(filepath.Join(root, "startup.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err == nil {
+		defer f.Close()
+		log.New(f, "", log.LstdFlags).Print(e)
 	}
-	t, e := bridge.Token()
+}
+func protect(data []byte, decrypt bool) ([]byte, error) {
+	if len(data) == 0 {
+		return nil, fmt.Errorf("empty secure data")
+	}
+	in := windows.DataBlob{Size: uint32(len(data)), Data: &data[0]}
+	var out windows.DataBlob
+	var e error
+	if decrypt {
+		e = windows.CryptUnprotectData(&in, nil, nil, 0, nil, 1, &out)
+	} else {
+		e = windows.CryptProtectData(&in, nil, nil, 0, nil, 1, &out)
+	}
 	if e != nil {
-		return "", e
+		return nil, e
+	}
+	defer windows.LocalFree(windows.Handle(uintptr(unsafe.Pointer(out.Data))))
+	return append([]byte(nil), unsafe.Slice(out.Data, int(out.Size))...), nil
+}
+func secret(root, name string, generate func() ([]byte, error)) ([]byte, error) {
+	p := filepath.Join(root, name)
+	b, e := os.ReadFile(p)
+	if e == nil {
+		return protect(b, true)
+	}
+	if !os.IsNotExist(e) {
+		return nil, e
+	}
+	raw, e := generate()
+	if e != nil {
+		return nil, e
+	}
+	enc, e := protect(raw, false)
+	if e != nil {
+		return nil, e
 	}
 	f, e := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if e != nil {
-		return "", e
+	if os.IsExist(e) {
+		b, e = os.ReadFile(p)
+		if e != nil {
+			return nil, e
+		}
+		return protect(b, true)
 	}
-	defer f.Close()
-	_, e = f.WriteString(t)
-	return t, e
+	if e != nil {
+		return nil, e
+	}
+	_, e = f.Write(enc)
+	ce := f.Close()
+	if e != nil {
+		_ = os.Remove(p)
+		return nil, e
+	}
+	return raw, ce
+}
+func identity(root string) (string, ssh.Signer, error) {
+	raw, e := secret(root, pairFile, func() ([]byte, error) { t, e := bridge.Token(); return []byte(t), e })
+	if e != nil {
+		return "", nil, e
+	}
+	if len(raw) != 32 {
+		return "", nil, fmt.Errorf("Invalid pairing data")
+	}
+	key, e := secret(root, hostFile, func() ([]byte, error) {
+		priv, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if e != nil {
+			return nil, e
+		}
+		return x509.MarshalECPrivateKey(priv)
+	})
+	if e != nil {
+		return "", nil, e
+	}
+	priv, e := x509.ParseECPrivateKey(key)
+	if e != nil {
+		return "", nil, e
+	}
+	signer, e := ssh.NewSignerFromKey(priv)
+	return string(raw), signer, e
+}
+func loopCall(token string, key ssh.PublicKey, op string) ([]byte, error) {
+	return bridge.SSHCall(context.Background(), fmt.Sprintf("127.0.0.1:%d", bridge.Port), token, key, op, nil)
+}
+func pingSSH(token string, key ssh.PublicKey) bool {
+	b, e := loopCall(token, key, "nd-ping")
+	if e != nil {
+		return false
+	}
+	var r struct{ OK bool }
+	return json.Unmarshal(b, &r) == nil && r.OK
+}
+func startup(root string, on bool) error {
+	key := `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+	if !on {
+		_ = cmd("reg.exe", "delete", key, "/v", app, "/f").Run()
+		return nil
+	}
+	return cmd("reg.exe", "add", key, "/v", app, "/t", "REG_SZ", "/d", `"`+filepath.Join(root, app+".exe")+`" --background`, "/f").Run()
 }
 func run() error {
 	root := filepath.Join(os.Getenv("LOCALAPPDATA"), app)
 	bg := len(os.Args) > 1 && os.Args[1] == "--background"
-	if len(os.Args) == 1 {
-		if _, e := os.Stat(filepath.Join(root, app+".exe")); os.IsNotExist(e) && !confirm() {
-			return nil
+	if len(os.Args) > 1 && os.Args[1] == "--disable-startup" {
+		return startup(root, false)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--preview" {
+		_, e := nativeDialog(root, "{\"h\":\"192.168.1.2\",\"k\":\"00000000000000000000000000000000\"}", "PREVIEW ONLY", false, true)
+		return e
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--welcome-preview" {
+		_, e := nativeDialog(root, "", "", true, true)
+		return e
+	}
+	if !bg {
+		if _, e := os.Stat(filepath.Join(root, pairFile)); os.IsNotExist(e) {
+			choice, e := nativeDialog(root, "", "", true, false)
+			if e != nil {
+				return e
+			}
+			if choice != 20 {
+				return nil
+			}
 		}
+	}
+	_, ip := addresses()
+	if ip == nil {
+		return fmt.Errorf("Conecta Windows a una red privada Wi-Fi o Ethernet y abre NativeDrop de nuevo.")
 	}
 	if e := os.MkdirAll(root, 0700); e != nil {
 		return e
@@ -129,36 +241,20 @@ func run() error {
 	if e := os.MkdirAll(cache, 0700); e != nil {
 		return e
 	}
-	token, e := config(root)
+	token, signer, e := identity(root)
 	if e != nil {
 		return e
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--disable-startup" {
-		return startup(root, false)
 	}
 	if bg {
 		l, e := net.Listen("tcp4", fmt.Sprintf(":%d", bridge.Port))
 		if e != nil {
 			return e
 		}
+		defer l.Close()
 		h := &bridge.Server{Token: token, Dir: cache, Clip: winClip{}, Allow: allowed}
-		s := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192}
-		s.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			host, _, _ := net.SplitHostPort(r.RemoteAddr)
-			if net.ParseIP(host).IsLoopback() && r.Method == "POST" && r.URL.Path == "/v1/"+token+"/stop" && r.Header.Get("Origin") == "" {
-				w.WriteHeader(200)
-				go func() {
-					time.Sleep(100 * time.Millisecond)
-					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-					defer cancel()
-					_ = s.Shutdown(ctx)
-				}()
-				return
-			}
-			h.ServeHTTP(w, r)
-		})
+		s := &bridge.SSHServer{Handler: h, Signer: signer, Stop: func() { time.Sleep(150 * time.Millisecond); _ = l.Close() }}
 		e = s.Serve(l)
-		if e == http.ErrServerClosed {
+		if e == net.ErrClosed || strings.Contains(fmt.Sprint(e), "use of closed network connection") {
 			return nil
 		}
 		return e
@@ -169,89 +265,59 @@ func run() error {
 	}
 	dest := filepath.Join(root, app+".exe")
 	if !strings.EqualFold(exe, dest) {
-		if _, err := os.Stat(dest); os.IsNotExist(err) {
-			b, err := os.ReadFile(exe)
-			if err != nil {
-				return err
-			}
-			if err = os.WriteFile(dest, b, 0700); err != nil {
-				return err
+		b, e := os.ReadFile(exe)
+		if e != nil {
+			return e
+		}
+		old, _ := os.ReadFile(dest)
+		if !bytes.Equal(old, b) {
+			if e = os.WriteFile(dest, b, 0700); e != nil {
+				return fmt.Errorf("No se pudo actualizar NativeDrop. Detén la versión anterior: %w", e)
 			}
 		}
 	}
-	if !ping(token) {
+	if !pingSSH(token, signer.PublicKey()) {
 		c := cmd(dest, "--background")
 		if e = c.Start(); e != nil {
 			return e
 		}
 		_ = c.Process.Release()
-		for i := 0; i < 30 && !ping(token); i++ {
-			time.Sleep(100 * time.Millisecond)
+		for i := 0; i < 30; i++ {
+			if pingSSH(token, signer.PublicKey()) {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
 		}
-		if !ping(token) {
-			return fmt.Errorf("No se pudo iniciar el servicio local. Revisa el puerto %d.", bridge.Port)
+		if !pingSSH(token, signer.PublicKey()) {
+			return fmt.Errorf("No se pudo iniciar NativeDrop. Revisa el puerto %d o el registro startup.log.", bridge.Port)
 		}
 	}
-	_, ip := addresses()
-	if ip == nil {
-		return fmt.Errorf("Conecta Windows a una red privada Wi-Fi o Ethernet y vuelve a abrir NativeDrop.")
-	}
-	url := fmt.Sprintf("http://%s:%d/v1/%s", ip, bridge.Port, token)
-	var img bytes.Buffer
-	if e = qr.PNG(&img, url); e != nil {
+	payload, e := json.Marshal(map[string]string{"h": ip.String(), "k": token})
+	if e != nil {
 		return e
 	}
-	return dialog(root, url, base64.StdEncoding.EncodeToString(img.Bytes()), token)
-}
-func ping(t string) bool {
-	c := http.Client{Timeout: 300 * time.Millisecond}
-	r, e := c.Post(fmt.Sprintf("http://127.0.0.1:%d/v1/%s/ping", bridge.Port, t), "application/json", nil)
+	choice, e := nativeDialog(root, string(payload), ssh.FingerprintSHA256(signer.PublicKey()), false, false)
 	if e != nil {
-		return false
+		return e
 	}
-	defer r.Body.Close()
-	var d struct {
-		OK bool `json:"ok"`
-	}
-	return r.StatusCode == 200 && json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&d) == nil && d.OK
-}
-func startup(root string, on bool) error {
-	key := `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
-	if !on {
-		return cmd("reg.exe", "delete", key, "/v", app, "/f").Run()
-	}
-	return cmd("reg.exe", "add", key, "/v", app, "/t", "REG_SZ", "/d", `"`+filepath.Join(root, app+".exe")+`" --background`, "/f").Run()
-}
-func dialog(root, url, png, token string) error { // Native Windows Forms, only for one-time setup. No server scripts.
-	ps := `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
-[Windows.Forms.Application]::EnableVisualStyles()
-$f=New-Object Windows.Forms.Form; $f.Text='NativeDrop'; $f.ClientSize=New-Object Drawing.Size(440,565); $f.StartPosition='CenterScreen'; $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false
-$l=New-Object Windows.Forms.Label; $l.Text='Vincula tu iPhone desde el atajo NativeDrop'; $l.Font=New-Object Drawing.Font('Segoe UI',12); $l.SetBounds(18,16,410,40); $f.Controls.Add($l)
-$p=New-Object Windows.Forms.PictureBox; $p.SetBounds(60,58,320,320); $p.SizeMode='Zoom'; $ms=New-Object IO.MemoryStream(,[Convert]::FromBase64String('` + png + `')); $p.Image=[Drawing.Image]::FromStream($ms); $f.Controls.Add($p)
-$l2=New-Object Windows.Forms.Label; $l2.Text='Misma red privada. Permite acceso de red local en iOS y redes privadas en el firewall. Prototipo HTTP sin cifrado.'; $l2.SetBounds(18,380,404,52); $f.Controls.Add($l2)
-$b=New-Object Windows.Forms.Button; $b.Text='Iniciar con Windows'; $b.SetBounds(18,447,195,38); $b.Add_Click({$f.Tag=10;$f.Close()}); $f.Controls.Add($b)
-$c=New-Object Windows.Forms.Button; $c.Text='Cerrar (seguir activo)'; $c.SetBounds(225,447,195,38); $c.Add_Click({$f.Close()}); $f.Controls.Add($c)
-$d=New-Object Windows.Forms.Button; $d.Text='Detener y quitar inicio automatico'; $d.SetBounds(18,495,404,38); $d.Add_Click({$f.Tag=11;$f.Close()}); $f.Controls.Add($d)
-[void]$f.ShowDialog(); if($f.Tag -eq 10){exit 10}; if($f.Tag -eq 11){exit 11}; exit 0`
-	_ = url
-	a := utf16.Encode([]rune(ps))
-	b := make([]byte, len(a)*2)
-	for i, v := range a {
-		b[2*i] = byte(v)
-		b[2*i+1] = byte(v >> 8)
-	}
-	c := cmd("powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", base64.StdEncoding.EncodeToString(b))
-	e := c.Run()
-	if x, ok := e.(*exec.ExitError); ok && x.ExitCode() == 10 {
+	if choice == 10 {
 		return startup(root, true)
-	} else if ok && x.ExitCode() == 11 {
-		_ = startup(root, false)
-		client := http.Client{Timeout: 3 * time.Second}
-		r, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d/v1/%s/stop", bridge.Port, token), "application/json", nil)
-		if err == nil {
-			r.Body.Close()
-		}
-		return err
 	}
-	return e
+	if choice == 11 {
+		_ = startup(root, false)
+		if _, e = loopCall(token, signer.PublicKey(), "nd-stop"); e != nil {
+			return fmt.Errorf("No se pudo detener NativeDrop: %w", e)
+		}
+		for i := 0; i < 25; i++ {
+			if !pingSSH(token, signer.PublicKey()) {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if pingSSH(token, signer.PublicKey()) {
+			return fmt.Errorf("No se pudo detener el receptor")
+		}
+		return os.Remove(filepath.Join(root, pairFile))
+	}
+	return nil
 }
