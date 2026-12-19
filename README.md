@@ -30,7 +30,7 @@ The Windows executable is unsigned. The shortcut distributed through Releases is
 - **Recibir:** Copy an item on Windows, run NativeDrop, choose Recibir and paste on your iPhone.
 - **Share sheet:** Share a file directly to NativeDrop from Files to send it without the direction menu.
 
-Closing the setup window leaves the Windows receiver running. **Iniciar con Windows** enables automatic startup. **Detener** stops the receiver and revokes the pairing.
+Closing the setup window leaves the Windows receiver running. A lightweight supervisor restarts it after an unexpected exit. **Iniciar con Windows** enables automatic startup. **Detener** stops the receiver and revokes the pairing.
 
 NativeDrop uses encrypted SSH to transfer text, individual files and native Windows clipboard images. Binary transfers include SHA-256 integrity checks. The server accepts files up to 512 MiB; iOS and individual apps may impose lower limits. Windows clipboard images are transferred as PNG.
 

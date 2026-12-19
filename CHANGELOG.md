@@ -6,6 +6,7 @@
 - Per-interface DNS-SD announcements and automatic refresh of private IPv4 addresses.
 - Direct-address pairing fallback and in-shortcut re-pairing without deleting configuration.
 - Receiver updates retain the existing SSH identity and pairing secret.
+- Automatic receiver restart after an unexpected process exit.
 - SSH identity verification displays both SHA-256 and legacy MD5 fingerprints.
 
 ## v0.3.0-alpha

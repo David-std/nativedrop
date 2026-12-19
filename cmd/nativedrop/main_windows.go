@@ -223,7 +223,11 @@ func replaceReceiver(dest string, data []byte) error {
 }
 func run() error {
 	root := filepath.Join(os.Getenv("LOCALAPPDATA"), app)
-	bg := len(os.Args) > 1 && os.Args[1] == "--background"
+	mode := ""
+	if len(os.Args) > 1 {
+		mode = os.Args[1]
+	}
+	bg := mode == "--background" || mode == "--receiver"
 	if len(os.Args) > 1 && os.Args[1] == "--disable-startup" {
 		return startup(root, false)
 	}
@@ -256,6 +260,9 @@ func run() error {
 	token, signer, e := identity(root)
 	if e != nil {
 		return e
+	}
+	if mode == "--background" {
+		return superviseReceiver(token, signer.PublicKey())
 	}
 	if bg {
 		l, e := net.Listen("tcp4", fmt.Sprintf(":%d", bridge.Port))

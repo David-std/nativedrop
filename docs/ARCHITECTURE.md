@@ -2,7 +2,7 @@
 
 ## Components
 
-The native Windows foreground app presents the welcome and pairing screens. Once accepted, it copies itself to the current user's LocalAppData and launches the same executable in background mode. This keeps clipboard operations in the signed-in Windows session. Optional startup uses the current user's Run registry entry.
+The native Windows foreground app presents the welcome and pairing screens. Once accepted, it copies itself to the current user's LocalAppData and launches the same executable in background mode. This keeps clipboard operations in the signed-in Windows session. Optional startup uses the current user's Run registry entry. The background supervisor runs the receiver in the interactive session and restarts it on abnormal exit with bounded backoff. An authenticated intentional stop ends both processes.
 
 The iOS shortcut scans a QR payload containing a stable local hostname (or a private IPv4 address in direct mode) and a random pairing secret. It saves the pairing file and invokes the native SSH action. The automatic hostname is a 96-bit digest of the persisted SSH public key. The receiver announces the corresponding A records and NativeDrop DNS-SD service over UDP 5353 on private IPv4 interfaces. Each interface advertises only its own addresses, and the listener refreshes membership as adapters or addresses change. DNS discovery contains no pairing secret. The SSH receiver remains active independently of discovery. NativeDrop listens on TCP port 47831. No external SSH service is enabled or installed.
 
