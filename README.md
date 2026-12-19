@@ -2,7 +2,7 @@
 
 Transfer clipboard content between Windows and iPhone over your local network. Copy on one device, run NativeDrop, and paste on the other. No separate iOS app or system SSH server is required.
 
-[Download for Windows](https://github.com/David-std/nativedrop/releases/download/v0.3.0-alpha/NativeDrop.exe) · [Get the iPhone shortcut](https://github.com/David-std/nativedrop/releases/download/v0.3.0-alpha/NativeDrop.shortcut)
+[Download for Windows](https://github.com/David-std/nativedrop/releases/download/v0.4.0-alpha/NativeDrop.exe) · [Get the iPhone shortcut](https://github.com/David-std/nativedrop/releases/download/v0.4.0-alpha/NativeDrop.shortcut)
 
 <p align="center">
   <img src="assets/screenshots/shortcut.webp" width="340" alt="NativeDrop in Apple Shortcuts">
@@ -19,7 +19,7 @@ Transfer clipboard content between Windows and iPhone over your local network. C
 
 1. Run NativeDrop on Windows. Allow access to private networks if prompted.
 2. Open the signed shortcut on your iPhone and add it to Shortcuts.
-3. Connect both devices to the same local network, run the shortcut, choose an action and scan the QR code displayed on Windows when requested.
+3. Connect both devices to the same local network, run the shortcut, scan the QR code displayed on Windows when requested, then choose an action.
 4. If iOS requests SSH identity verification, compare it using **Verificar identidad** in the Windows app.
 
 The Windows executable is unsigned. The shortcut distributed through Releases is signed for import.
@@ -34,7 +34,7 @@ Closing the setup window leaves the Windows receiver running. A lightweight supe
 
 NativeDrop uses encrypted SSH to transfer text, individual files and native Windows clipboard images. Binary transfers include SHA-256 integrity checks. The server accepts files up to 512 MiB; iOS and individual apps may impose lower limits. Windows clipboard images are transferred as PNG.
 
-Original filenames are retained when available from the source. When iOS provides only a temporary name, NativeDrop uses a generic filename and recovers recognized extensions. File paste support depends on the receiving application. Transfers are initiated manually rather than continuously synchronized.
+Original filenames are retained when available from the source. When iOS provides only a temporary name, NativeDrop uses a generic filename and recovers recognized extensions. File paste support depends on the receiving application. On iPhone, open the intended destination (such as a folder in Files), select where to paste, and allow larger documents time to finish pasting. Transfers are initiated manually rather than continuously synchronized.
 
 ## Network changes
 
