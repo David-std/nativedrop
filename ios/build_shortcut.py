@@ -227,7 +227,7 @@ def file_name(ref):
 
 add("comment", WFCommentActionText="NativeDrop. Conecta ambos dispositivos a la misma red local. "
     "Verifica la identidad SSH en Windows si iOS te lo solicita. "
-    "Usa Vincular equipo para cambiar la conexión sin borrar tu configuración.")
+    "La vinculación se solicita una sola vez. Usa el enlace de recuperación documentado para cambiar de equipo.")
 
 def scan_pair():
     qr = out(add("scanbarcode"), "QR/Bar Code")
@@ -344,15 +344,54 @@ def emit_receive():
     end(f)
     end(g)
 
-# Explicit sharing is already an instruction to send.
+# Explicit recovery is invoked only by a dedicated Shortcuts URL (or by
+# sharing the exact control phrase). It cannot replace a pairing without a
+# confirmed scan and successful authenticated ping.
+RECOVERY_INPUT = "nativedrop:pair:v7"
 shared_input = {"Type": "ExtensionInput"}
+has_recovery_input = begin(shared_input, 100)
+single_recovery_input = begin(count(shared_input), 0, 1)
+recovery_type = begin(kind(shared_input), 4, kind(text(RECOVERY_INPUT)))
+recovery = begin(text(shared_input), 4, RECOVERY_INPUT)
+recover_group = uid()
+menu = "choosefrommenu"
+add(menu, GroupingIdentifier=recover_group, WFControlFlowMode=0,
+    WFMenuPrompt="NativeDrop", WFMenuItems=["Vincular equipo", "Cancelar"])
+add(menu, GroupingIdentifier=recover_group, WFControlFlowMode=1, WFMenuItemTitle="Vincular equipo")
+scan_pair()
+parse_pair()
+save_pair()
+complete()
+add(menu, GroupingIdentifier=recover_group, WFControlFlowMode=1, WFMenuItemTitle="Cancelar")
+add("exit")
+add(menu, GroupingIdentifier=recover_group, WFControlFlowMode=2)
+end(recovery)
+end(recovery_type)
+end(single_recovery_input)
+end(has_recovery_input)
+
+# Pair automatically if the saved configuration is absent or invalid.
+# Keep the same filename so users upgrading a paired shortcut do not re-scan.
+setvar("PairingText", text(""))
+saved = read_pair()
+exists = begin(saved, 100)
+setvar("PairingText", text(saved))
+end(exists)
+valid = begin(match_text(var("PairingText"), pair_pattern), 100)
+parse_pair()
+otherwise(valid)
+scan_pair()
+parse_pair()
+save_pair()
+end(valid)
+
+# Sharing is already an explicit instruction to send.
 shared = begin(shared_input, 100)
 setvar("TransferItem", shared_input)
 setvar("Direction", text("send"))
 otherwise(shared)
 group = uid()
-menu = "choosefrommenu"
-titles = ["Enviar", "Recibir", "Vincular equipo"]
+titles = ["Enviar", "Recibir"]
 add(menu, GroupingIdentifier=group, WFControlFlowMode=0,
     WFMenuPrompt="NativeDrop", WFMenuItems=titles)
 add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[0])
@@ -360,22 +399,8 @@ clipboard_item()
 setvar("Direction", text("send"))
 add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[1])
 setvar("Direction", text("receive"))
-add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[2])
-scan_pair()
-parse_pair()
-save_pair()
-complete()
 add(menu, GroupingIdentifier=group, WFControlFlowMode=2)
 end(shared)
-saved = read_pair()
-g = begin(saved, 100)
-setvar("PairingText", text(saved))
-parse_pair()
-otherwise(g)
-scan_pair()
-parse_pair()
-save_pair()
-end(g)
 
 direction = begin(var("Direction"), 4, "send")
 emit_send()
@@ -434,7 +459,9 @@ def validate(actions):
     menus = [a["WFWorkflowActionParameters"]["WFMenuItems"] for a in actions
              if a["WFWorkflowActionIdentifier"].endswith("choosefrommenu")
              and a["WFWorkflowActionParameters"]["WFControlFlowMode"] == 0]
-    assert menus == [["Enviar", "Recibir", "Vincular equipo"]]
+    assert menus == [["Vincular equipo", "Cancelar"], ["Enviar", "Recibir"]]
+    assert len([a for a in actions if a["WFWorkflowActionIdentifier"].endswith("scanbarcode")]) == 2
+    assert PAIR_FILE == "NativeDrop-pair-v7.json"
     assert not any(a["WFWorkflowActionIdentifier"].endswith("file.select") for a in actions)
     assert not any(a["WFWorkflowActionIdentifier"].endswith("showresult") for a in actions)
     notices = [a["WFWorkflowActionParameters"]["WFNotificationActionBody"]

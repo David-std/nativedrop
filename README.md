@@ -40,7 +40,13 @@ Original filenames are retained when available from the source. When iOS provide
 
 NativeDrop pairs using a stable local hostname derived from the receiver's SSH identity. Bonjour-compatible multicast DNS announces the current private IPv4 addresses and refreshes them as network interfaces change. Home Wi-Fi, Ethernet and an iPhone hotspot can use the same pairing when local traffic and multicast are permitted.
 
-If the network blocks multicast, select **Cambiar conexión** in the Windows pairing window to display a direct-address QR, then select **Vincular equipo** in the shortcut. The direct address is specific to that network. Networks that isolate clients or block the SSH port cannot support direct transfer. Windows Firewall must allow NativeDrop on the intended network; do not disable the firewall.
+The first run automatically opens pairing when no valid saved configuration exists. Normal runs show only **Enviar** and **Recibir**. To change devices or repair pairing, open the following recovery URL on the iPhone (keep the shortcut named NativeDrop), then select **Vincular equipo**. If multicast is blocked, first select **Cambiar conexión** in the Windows pairing window to display a direct-address QR. The direct address is specific to that network. Networks that isolate clients or block the SSH port cannot support direct transfer. Windows Firewall must allow NativeDrop on the intended network; do not disable the firewall.
+
+Recovery URL (copy into Safari on iPhone):
+
+`shortcuts://run-shortcut?name=NativeDrop&input=text&text=nativedrop%3Apair%3Av7`
+
+Alternatively, share the exact text `nativedrop:pair:v7` with NativeDrop from the iOS Share Sheet. Recovery scans a new QR and verifies the connection before replacing the existing pairing.
 
 When upgrading from the earlier IP-based shortcut, scan the new automatic QR once. Existing Windows credentials and the SSH host identity are retained. Verify the identity if iOS asks. The old shortcut can still pair using a direct-address QR.
 

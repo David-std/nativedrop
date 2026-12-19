@@ -4,7 +4,7 @@
 
 - Stable receiver hostname with multicast DNS discovery across local network changes.
 - Per-interface DNS-SD announcements and automatic refresh of private IPv4 addresses.
-- Direct-address pairing fallback and in-shortcut re-pairing without deleting configuration.
+- Direct-address pairing fallback, first-run pairing, and a separate recovery entry with a clean two-action menu.
 - Receiver updates retain the existing SSH identity and pairing secret.
 - Automatic receiver restart after an unexpected process exit.
 - SSH identity verification displays both SHA-256 and legacy MD5 fingerprints.
