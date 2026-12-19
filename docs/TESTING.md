@@ -24,6 +24,6 @@ The test sends a real multicast query through the preferred active interface, re
 
 ## Device checks
 
-Use the signed shortcut and the Windows executable on the same private network. Copy a text item, a file and a screenshot in turn, then run the corresponding send or receive action. Compare the received contents with the source. After automatic pairing, switch between home Wi-Fi and the iPhone hotspot without scanning again. Where local multicast is blocked, try direct-address pairing. Closing the setup window should leave the receiver running; stopping it should revoke pairing.
+Use the signed shortcut and the Windows executable on the same private network. Copy a text item, a file and a screenshot in turn, then run the corresponding send or receive action. Compare the received contents with the source. On iPhone, paste the received text and screenshot into a compatible app. For documents, presentations, archives, videos and audio, confirm that the native share sheet appears and Save to Files preserves the original filename and contents. Canceling the share sheet should not revoke the pairing. After automatic pairing, switch between home Wi-Fi and the iPhone hotspot without scanning again. Where local multicast is blocked, try direct-address pairing. Closing the setup window should leave the receiver running; stopping it should revoke pairing.
 
 The preview script generates Windows screenshots using demonstration pairing information without starting a receiver.

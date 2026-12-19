@@ -317,6 +317,11 @@ def emit_send():
     finish_send(ssh_raw(tok("nd-upload ", digest, " ", name_token), clip))
     end(g)
 
+# Keep animated or unusual image formats as original files in the share sheet.
+RECEIVE_IMAGE_PATTERN = r"(?i)\.(?:png|jpe?g|heic|heif|webp|tiff?|bmp)$"
+assert all(re.search(RECEIVE_IMAGE_PATTERN, n) for n in ("photo.PNG", "IMG_1234.HEIC", "a.jpeg", "a.webp"))
+assert not any(re.search(RECEIVE_IMAGE_PATTERN, n) for n in ("a.pptx", "a.pdf", "a.docx", "a.mp4", "a.m4a", "a.zip", "a.png.zip", "a.gif", "a"))
+
 def emit_receive():
     reply = ssh("nd-receive-info")
     received_kind = text(key(reply, "kind"))
@@ -334,7 +339,18 @@ def emit_receive():
     intact = begin(received_digest, 4, digest)
     renamed = out(add("setitemname", WFInput=att(file_data), WFName=tok(filename),
                       WFDontIncludeFileExtension=True), "Renamed Item")
-    add("setclipboard", WFInput=att(renamed), WFLocalOnly=True)
+    # Only known image extensions are candidates for native image conversion.
+    # Documents and other binary files retain their original bytes and name.
+    image = begin(match_text(text(filename), RECEIVE_IMAGE_PATTERN), 100)
+    images = out(add("detect.images", WFInput=att(renamed)), "Images")
+    has_image = begin(images, 100)
+    single_image = begin(count(images), 0, 1)
+    add("setclipboard", WFInput=att(images), WFLocalOnly=True)
+    complete()
+    end(single_image)
+    end(has_image)
+    end(image)
+    add("share", WFInput=att(renamed))
     complete()
     otherwise(intact)
     fail("El archivo no llegó íntegro. Intenta recibirlo nuevamente.")
@@ -470,6 +486,17 @@ def validate(actions):
     patterns = [a["WFWorkflowActionParameters"].get("WFMatchTextPattern")
                 for a in actions if a["WFWorkflowActionIdentifier"].endswith("text.match")]
     assert TEMPORARY_NAME_PATTERN in patterns and OK_PATTERN in patterns
+    assert RECEIVE_IMAGE_PATTERN in patterns
+    by_action = lambda name: [a["WFWorkflowActionParameters"] for a in actions
+                              if a["WFWorkflowActionIdentifier"] == "is.workflow.actions." + name]
+    share, = by_action("share")
+    receive_image, = by_action("detect.images")[-1:]
+    renamed = by_action("setitemname")[-1]
+    assert share["WFInput"] == att({"Type": "ActionOutput", "OutputUUID": renamed["UUID"], "OutputName": "Renamed Item"})
+    assert receive_image["WFInput"] == share["WFInput"]
+    assert any(a["WFInput"] == att({"Type": "ActionOutput", "OutputUUID": receive_image["UUID"], "OutputName": "Images"})
+               and a["WFLocalOnly"] for a in by_action("setclipboard"))
+
     details = [a["WFWorkflowActionParameters"] for a in actions
                if a["WFWorkflowActionIdentifier"].endswith("properties.files")]
     assert {a["WFContentItemPropertyName"] for a in details} == {"Name","File Path"}

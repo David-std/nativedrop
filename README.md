@@ -1,8 +1,8 @@
 # NativeDrop
 
-Transfer clipboard content between Windows and iPhone over your local network. Copy on one device, run NativeDrop, and paste on the other. No separate iOS app or system SSH server is required.
+Transfer clipboard content between Windows and iPhone over your local network. Copy on one device, run NativeDrop, and paste or share on the other. No separate iOS app or system SSH server is required.
 
-[Download for Windows](https://github.com/David-std/nativedrop/releases/download/v0.4.0-alpha/NativeDrop.exe) · [Get the iPhone shortcut](https://github.com/David-std/nativedrop/releases/download/v0.4.0-alpha/NativeDrop.shortcut)
+[Download for Windows](https://github.com/David-std/nativedrop/releases/download/v0.4.1-alpha/NativeDrop.exe) · [Get the iPhone shortcut](https://github.com/David-std/nativedrop/releases/download/v0.4.1-alpha/NativeDrop.shortcut)
 
 <p align="center">
   <img src="assets/screenshots/shortcut.webp" width="340" alt="NativeDrop in Apple Shortcuts">
@@ -27,14 +27,14 @@ The Windows executable is unsigned. The shortcut distributed through Releases is
 ## Usage
 
 - **Enviar:** Copy an item on your iPhone, run NativeDrop, choose Enviar and paste on Windows.
-- **Recibir:** Copy an item on Windows, run NativeDrop, choose Recibir and paste on your iPhone.
+- **Recibir:** Copy an item on Windows, run NativeDrop, choose Recibir. Text and supported images are copied to the iPhone clipboard; other files open the native share sheet.
 - **Share sheet:** Share a file directly to NativeDrop from Files to send it without the direction menu.
 
 Closing the setup window leaves the Windows receiver running. A lightweight supervisor restarts it after an unexpected exit. **Iniciar con Windows** enables automatic startup. **Detener** stops the receiver and revokes the pairing.
 
 NativeDrop uses encrypted SSH to transfer text, individual files and native Windows clipboard images. Binary transfers include SHA-256 integrity checks. The server accepts files up to 512 MiB; iOS and individual apps may impose lower limits. Windows clipboard images are transferred as PNG.
 
-Original filenames are retained when available from the source. When iOS provides only a temporary name, NativeDrop uses a generic filename and recovers recognized extensions. File paste support depends on the receiving application. On iPhone, open the intended destination (such as a folder in Files), select where to paste, and allow larger documents time to finish pasting. Transfers are initiated manually rather than continuously synchronized.
+Original filenames are retained when available from the source. When iOS provides only a temporary name, NativeDrop uses a generic filename and recovers recognized extensions. File paste support depends on the receiving application. On iPhone, received documents, presentations, archives, audio and videos open the native share sheet with their original filename. Choose Save to Files or a compatible app; Copy is available where iOS offers it. Supported images and text stay on the clipboard. Other image formats are shared as original files. Transfers are initiated manually rather than continuously synchronized.
 
 ## Network changes
 
@@ -48,7 +48,7 @@ Recovery URL (copy into Safari on iPhone):
 
 Alternatively, share the exact text `nativedrop:pair:v7` with NativeDrop from the iOS Share Sheet. Recovery scans a new QR and verifies the connection before replacing the existing pairing.
 
-When upgrading from the earlier IP-based shortcut, scan the new automatic QR once. Existing Windows credentials and the SSH host identity are retained. Verify the identity if iOS asks. The old shortcut can still pair using a direct-address QR.
+When upgrading from the earlier IP-based shortcut, scan the new automatic QR once. Existing Windows credentials and the SSH host identity are retained. Verify the identity if iOS asks. The old shortcut can still pair using a direct-address QR. Updating from v0.4.0-alpha preserves the existing pairing.
 
 ## Development
 

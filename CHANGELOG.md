@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.1-alpha
+
+- Receive text and supported images directly into the iPhone clipboard.
+- Open the native iOS share sheet for other received files, preserving their filenames and contents.
+- Retain the existing pairing and Windows receiver.
+
 ## v0.4.0-alpha
 
 - Stable receiver hostname with multicast DNS discovery across local network changes.

@@ -27,6 +27,8 @@ The SSH adapter invokes the existing transfer handler in-process; it does not ex
 
 Windows stores its ECDSA host key and pairing secret in user-scoped DPAPI files under LocalAppData/NativeDrop. The shortcut stores its own pairing file. Stopping the receiver through the UI revokes the current pairing. Updating the executable stops the old receiver using its authenticated loopback command without deleting either credential. The stable hostname remains unchanged across network transitions. The legacy shortcut requires a one-time scan with the updated workflow; direct mode is available as a manual fallback where multicast is unavailable. Native Shortcuts aborts on SSH connection errors before a response is returned, so automatic retry of a failed SSH action cannot be guaranteed. The normal menu contains only Send and Receive. Missing or invalid configuration triggers a scan. The dedicated recovery URL invokes the same shortcut with the exact recovery input, requires an explicit selection, then scans and verifies a new pairing before saving; it does not access the previous configuration first.
 
+Received files are first checked against the advertised SHA-256 and renamed. Text is copied directly. Files with supported image extensions are converted to a native clipboard image when exactly one image is detected; other files are passed unchanged to the native share sheet. The receiver protocol and pairing file are unchanged.
+
 ## Distribution
 
 The Windows executable and signed Apple Shortcut are distributed through GitHub Releases. Local builds produce an executable and unsigned shortcut in dist/. The shortcut in ios/ is the generated unsigned workflow. Windows preview modes use demonstration pairing data and do not start the receiver.
