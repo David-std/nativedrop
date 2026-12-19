@@ -4,7 +4,7 @@
 
 The native Windows foreground app presents the welcome and pairing screens. Once accepted, it copies itself to the current user's LocalAppData and launches the same executable in background mode. This keeps clipboard operations in the signed-in Windows session. Optional startup uses the current user's Run registry entry.
 
-The iOS shortcut scans a QR payload containing a private IPv4 address and a random pairing secret, saves the pairing file and invokes the native SSH action. NativeDrop listens on TCP port 47831. No external SSH service is enabled or installed.
+The iOS shortcut scans a QR payload containing a stable local hostname (or a private IPv4 address in direct mode) and a random pairing secret. It saves the pairing file and invokes the native SSH action. The automatic hostname is a 96-bit digest of the persisted SSH public key. The receiver announces the corresponding A records and NativeDrop DNS-SD service over UDP 5353 on private IPv4 interfaces. Each interface advertises only its own addresses, and the listener refreshes membership as adapters or addresses change. DNS discovery contains no pairing secret. The SSH receiver remains active independently of discovery. NativeDrop listens on TCP port 47831. No external SSH service is enabled or installed.
 
 ## Wire protocol
 
@@ -25,7 +25,7 @@ SSH authentication uses the fixed NativeDrop user and the generated pairing secr
 
 The SSH adapter invokes the existing transfer handler in-process; it does not expose an HTTP listener. The handler validates requests, serializes clipboard access and returns JSON containing an ok field and operation data or an error. The current binary file path streams through a reusable 256 KiB buffer, verifies SHA-256, and limits each file to 512 MiB on the server. Interrupted or corrupt uploads are discarded. Legacy Base64 operations retain their 20 MiB limit. Binary uploads/downloads have a 60-second inactivity deadline and 15-minute hard limit. No general-purpose shell is available. iOS file size and background execution limits remain device-dependent.
 
-Windows stores its ECDSA host key and pairing secret in user-scoped DPAPI files under LocalAppData/NativeDrop. The shortcut stores its own pairing file. Stopping the receiver through the UI revokes the current pairing; a local IP change can require scanning again.
+Windows stores its ECDSA host key and pairing secret in user-scoped DPAPI files under LocalAppData/NativeDrop. The shortcut stores its own pairing file. Stopping the receiver through the UI revokes the current pairing. Updating the executable stops the old receiver using its authenticated loopback command without deleting either credential. The stable hostname remains unchanged across network transitions. The legacy shortcut requires a one-time scan with the updated workflow; direct mode is available as a manual fallback where multicast is unavailable. Native Shortcuts aborts on SSH connection errors before a response is returned, so automatic retry of a failed SSH action cannot be guaranteed. The explicit re-pairing option works without first accessing the previous configuration.
 
 ## Distribution
 

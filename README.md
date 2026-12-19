@@ -19,7 +19,7 @@ Transfer clipboard content between Windows and iPhone over your local network. C
 
 1. Run NativeDrop on Windows. Allow access to private networks if prompted.
 2. Open the signed shortcut on your iPhone and add it to Shortcuts.
-3. Connect both devices to the same private network, run the shortcut, and scan the QR code displayed on Windows.
+3. Connect both devices to the same local network, run the shortcut, choose an action and scan the QR code displayed on Windows when requested.
 4. If iOS requests SSH identity verification, compare it using **Verificar identidad** in the Windows app.
 
 The Windows executable is unsigned. The shortcut distributed through Releases is signed for import.
@@ -36,7 +36,13 @@ NativeDrop uses encrypted SSH to transfer text, individual files and native Wind
 
 Original filenames are retained when available from the source. When iOS provides only a temporary name, NativeDrop uses a generic filename and recovers recognized extensions. File paste support depends on the receiving application. Transfers are initiated manually rather than continuously synchronized.
 
-To pair again, remove NativeDrop-pair-v6.json from the Shortcuts folder in Files and run NativeDrop.
+## Network changes
+
+NativeDrop pairs using a stable local hostname derived from the receiver's SSH identity. Bonjour-compatible multicast DNS announces the current private IPv4 addresses and refreshes them as network interfaces change. Home Wi-Fi, Ethernet and an iPhone hotspot can use the same pairing when local traffic and multicast are permitted.
+
+If the network blocks multicast, select **Cambiar conexión** in the Windows pairing window to display a direct-address QR, then select **Vincular equipo** in the shortcut. The direct address is specific to that network. Networks that isolate clients or block the SSH port cannot support direct transfer. Windows Firewall must allow NativeDrop on the intended network; do not disable the firewall.
+
+When upgrading from the earlier IP-based shortcut, scan the new automatic QR once. Existing Windows credentials and the SSH host identity are retained. Verify the identity if iOS asks. The old shortcut can still pair using a direct-address QR.
 
 ## Development
 

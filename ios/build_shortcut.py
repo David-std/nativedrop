@@ -5,7 +5,7 @@ import re
 import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAIR_FILE = "NativeDrop-pair-v6.json"
+PAIR_FILE = "NativeDrop-pair-v7.json"
 SHORTCUTS_FOLDER = {"displayName": "Shortcuts",
     "fileLocation": {"WFFileLocationType": "Shortcuts", "relativeSubpath": ""},
     "filename": "Documents"}
@@ -225,31 +225,26 @@ def file_name(ref):
     end(synthetic)
     return var("TransferName")
 
-add("comment", WFCommentActionText="NativeDrop. Conecta ambos dispositivos a tu red privada. "
+add("comment", WFCommentActionText="NativeDrop. Conecta ambos dispositivos a la misma red local. "
     "Verifica la identidad SSH en Windows si iOS te lo solicita. "
-    "Para volver a vincular, elimina NativeDrop-pair-v6.json de la carpeta Shortcuts en Archivos.")
+    "Usa Vincular equipo para cambiar la conexión sin borrar tu configuración.")
 
-# Work with explicit text from the QR or stored file rather than dictionary
-# coercion through a named variable. Match the complete Windows JSON payload.
-saved = read_pair()
-g = begin(saved, 100)
-setvar("PairingText", text(saved))
-otherwise(g)
-qr = out(add("scanbarcode"), "QR/Bar Code")
-qr_text = text(qr)
-require(qr_text, "No se pudo leer el QR. Escanea el código de NativeDrop en Windows.")
-setvar("PairingText", qr_text)
-end(g)
+def scan_pair():
+    qr = out(add("scanbarcode"), "QR/Bar Code")
+    qr_text = text(qr)
+    require(qr_text, "No se pudo leer el QR. Escanea el código de NativeDrop en Windows.")
+    setvar("PairingText", qr_text)
 
 octet = r"(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
 private_ip = (r"(?:10\." + octet + r"\." + octet + r"\." + octet
               + r"|192\.168\." + octet + r"\." + octet
               + r"|172\.(?:1[6-9]|2[0-9]|3[01])\." + octet + r"\." + octet + r")")
-pair_pattern = (r'^\s*\{\s*"h"\s*:\s*"(' + private_ip
+host_pattern = r"(?:nativedrop-[0-9a-f]{24}\.local|" + private_ip + r")"
+pair_pattern = (r'^\s*\{\s*"h"\s*:\s*"(' + host_pattern
                 + r')"\s*,\s*"k"\s*:\s*"([0-9a-f]{32})"\s*\}\s*$')
 # Test both valid and invalid payloads before emitting the Shortcuts actions.
 sample_key = "0123456789abcdef" * 2
-for ip in ("10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.1.254"):
+for ip in ("10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.1.254", "nativedrop-0123456789abcdef01234567.local"):
     example = '{"h":"' + ip + '","k":"' + sample_key + '"}'
     assert re.fullmatch(pair_pattern, example).groups() == (ip, sample_key)
 for ip in ("8.8.8.8", "127.0.0.1", "192.168.1.256", "172.32.0.1", "192.168.1.1:22", ""):
@@ -257,39 +252,42 @@ for ip in ("8.8.8.8", "127.0.0.1", "192.168.1.256", "172.32.0.1", "192.168.1.1:2
 assert re.fullmatch(pair_pattern, '{"h":"192.168.1.1","k":"bad"}') is None
 assert re.fullmatch(pair_pattern, '{"h":"192.168.1.1","k":"' + sample_key + '","extra":1}') is None
 
-pair_text = text(var("PairingText"))
-pair_match = require_match(pair_text, pair_pattern,
-    "No se pudo interpretar el QR de NativeDrop (ND-QR-02). Abre el programa en Windows y vuelve a escanear su código.")
-host = match_group(pair_match, 1)
-password = match_group(pair_match, 2)
-require(host, "No se pudo extraer la dirección del QR (ND-QR-03).")
-require(password, "No se pudo extraer la clave del QR (ND-QR-04).")
-# Only the two captured, validated fields reach the SSH action.
-setvar("Host", host)
-setvar("PairKey", password)
+def parse_pair():
+    pair_text = text(var("PairingText"))
+    pair_match = require_match(pair_text, pair_pattern,
+        "No se pudo interpretar el QR de NativeDrop (ND-QR-02). Abre el programa en Windows y vuelve a escanear su código.")
+    host = match_group(pair_match, 1)
+    password = match_group(pair_match, 2)
+    require(host, "No se pudo extraer la dirección del QR (ND-QR-03).")
+    require(password, "No se pudo extraer la clave del QR (ND-QR-04).")
+    # Only the two captured, validated fields reach the SSH action.
+    setvar("Host", host)
+    setvar("PairKey", password)
 
-g = begin(saved, 101)
-ping = text(ssh_raw("nd-ping"))
-require_match(ping, r'"ok"\s*:\s*true', "No se pudo confirmar la conexión con NativeDrop (ND-SSH-01).")
-config = text('{"h":"', var("Host"), '","k":"', var("PairKey"), '"}')
-named_config = out(add("setitemname", WFInput=att(config), WFName=PAIR_FILE,
-                       WFDontIncludeFileExtension=True), "Renamed Item")
-add("documentpicker.save", WFInput=att(named_config), WFFolder=SHORTCUTS_FOLDER,
-    WFAskWhereToSave=False, WFSaveFileOverwrite=True, WFFileDestinationPath=PAIR_FILE)
-# Read back the exact same location rather than assuming the save succeeded.
-check_file = read_pair()
-check_group = begin(check_file, 100)
-check_text = text(check_file)
-matches_saved = begin(check_text, 4, config)
-add("comment", WFCommentActionText="Vinculación guardada correctamente.")
-otherwise(matches_saved)
-notify("Conectado, pero no se pudo recuperar la configuración guardada.")
-end(matches_saved)
-otherwise(check_group)
-notify("Conectado, pero no se pudo guardar la vinculación. Revisa la carpeta Shortcuts en Archivos.")
-end(check_group)
-end(g)
 
+def save_pair():
+    ping = text(ssh_raw("nd-ping"))
+    require_match(ping, r'"ok"\s*:\s*true', "No se pudo confirmar la conexión con NativeDrop (ND-SSH-01).")
+    config = text('{"h":"', var("Host"), '","k":"', var("PairKey"), '"}')
+    named_config = out(add("setitemname", WFInput=att(config), WFName=PAIR_FILE,
+                           WFDontIncludeFileExtension=True), "Renamed Item")
+    add("documentpicker.save", WFInput=att(named_config), WFFolder=SHORTCUTS_FOLDER,
+        WFAskWhereToSave=False, WFSaveFileOverwrite=True, WFFileDestinationPath=PAIR_FILE)
+    # Read back the exact same location rather than assuming the save succeeded.
+    check_file = read_pair()
+    check_group = begin(check_file, 100)
+    check_text = text(check_file)
+    matches_saved = begin(check_text, 4, config)
+    add("comment", WFCommentActionText="Vinculación guardada correctamente.")
+    otherwise(matches_saved)
+    notify("Conectado, pero no se pudo recuperar la configuración guardada.")
+    end(matches_saved)
+    otherwise(check_group)
+    notify("Conectado, pero no se pudo guardar la vinculación. Revisa la carpeta Shortcuts en Archivos.")
+    end(check_group)
+
+# Configurations from v6 used only a static IP. A single new scan is needed
+# to acquire the persistent hostname; the Windows key and pairing secret remain.
 def clipboard_item():
     setvar("TransferItem", out(add("getclipboard"), "Clipboard"))
 
@@ -354,7 +352,7 @@ setvar("Direction", text("send"))
 otherwise(shared)
 group = uid()
 menu = "choosefrommenu"
-titles = ["Enviar", "Recibir"]
+titles = ["Enviar", "Recibir", "Vincular equipo"]
 add(menu, GroupingIdentifier=group, WFControlFlowMode=0,
     WFMenuPrompt="NativeDrop", WFMenuItems=titles)
 add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[0])
@@ -362,8 +360,23 @@ clipboard_item()
 setvar("Direction", text("send"))
 add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[1])
 setvar("Direction", text("receive"))
+add(menu, GroupingIdentifier=group, WFControlFlowMode=1, WFMenuItemTitle=titles[2])
+scan_pair()
+parse_pair()
+save_pair()
+complete()
 add(menu, GroupingIdentifier=group, WFControlFlowMode=2)
 end(shared)
+saved = read_pair()
+g = begin(saved, 100)
+setvar("PairingText", text(saved))
+parse_pair()
+otherwise(g)
+scan_pair()
+parse_pair()
+save_pair()
+end(g)
+
 direction = begin(var("Direction"), 4, "send")
 emit_send()
 otherwise(direction)
@@ -421,7 +434,7 @@ def validate(actions):
     menus = [a["WFWorkflowActionParameters"]["WFMenuItems"] for a in actions
              if a["WFWorkflowActionIdentifier"].endswith("choosefrommenu")
              and a["WFWorkflowActionParameters"]["WFControlFlowMode"] == 0]
-    assert menus == [["Enviar", "Recibir"]]
+    assert menus == [["Enviar", "Recibir", "Vincular equipo"]]
     assert not any(a["WFWorkflowActionIdentifier"].endswith("file.select") for a in actions)
     assert not any(a["WFWorkflowActionIdentifier"].endswith("showresult") for a in actions)
     notices = [a["WFWorkflowActionParameters"]["WFNotificationActionBody"]

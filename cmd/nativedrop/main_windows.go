@@ -80,6 +80,13 @@ func addresses() ([]*net.IPNet, net.IP) {
 	}
 	return nets, nil
 }
+func discoveryIPs(nets []*net.IPNet) []net.IP {
+	var result []net.IP
+	for _, n := range nets {
+		result = append(result, n.IP)
+	}
+	return result
+}
 func allowed(ip net.IP) bool {
 	if ip == nil {
 		return false
@@ -205,6 +212,15 @@ func startup(root string, on bool) error {
 	}
 	return cmd("reg.exe", "add", key, "/v", app, "/t", "REG_SZ", "/d", `"`+filepath.Join(root, app+".exe")+`" --background`, "/f").Run()
 }
+func replaceReceiver(dest string, data []byte) error {
+	// Write to a separate file: never truncate the installed executable.
+	stage := dest + ".update"
+	if err := os.WriteFile(stage, data, 0700); err != nil {
+		return err
+	}
+	defer os.Remove(stage)
+	return os.Rename(stage, dest)
+}
 func run() error {
 	root := filepath.Join(os.Getenv("LOCALAPPDATA"), app)
 	bg := len(os.Args) > 1 && os.Args[1] == "--background"
@@ -212,7 +228,7 @@ func run() error {
 		return startup(root, false)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--preview" {
-		_, e := nativeDialog(root, "{\"h\":\"192.168.1.2\",\"k\":\"00000000000000000000000000000000\"}", "PREVIEW ONLY", false, true)
+		_, e := nativeDialog(root, "{\"h\":\"nativedrop-000000000000000000000000.local\",\"k\":\"00000000000000000000000000000000\"}", "PREVIEW ONLY", false, true)
 		return e
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--welcome-preview" {
@@ -229,10 +245,6 @@ func run() error {
 				return nil
 			}
 		}
-	}
-	_, ip := addresses()
-	if ip == nil {
-		return fmt.Errorf("Conecta Windows a una red privada Wi-Fi o Ethernet y abre NativeDrop de nuevo.")
 	}
 	if e := os.MkdirAll(root, 0700); e != nil {
 		return e
@@ -251,6 +263,9 @@ func run() error {
 			return e
 		}
 		defer l.Close()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go advertise(ctx, signer.PublicKey().Marshal())
 		h := &bridge.Server{Token: token, Dir: cache, Clip: winClip{}, Allow: allowed}
 		s := &bridge.SSHServer{Handler: h, Signer: signer, Report: func(msg string) { logError(fmt.Errorf("%s", msg)) }, Stop: func() { time.Sleep(150 * time.Millisecond); _ = l.Close() }}
 		e = s.Serve(l)
@@ -271,7 +286,27 @@ func run() error {
 		}
 		old, _ := os.ReadFile(dest)
 		if !bytes.Equal(old, b) {
-			if e = os.WriteFile(dest, b, 0700); e != nil {
+			if pingSSH(token, signer.PublicKey()) {
+				if _, e = loopCall(token, signer.PublicKey(), "nd-stop"); e != nil {
+					return fmt.Errorf("No se pudo cerrar el receptor para actualizar: %w", e)
+				}
+			}
+			// Windows keeps the executable locked until its process exits.
+			for i := 0; i < 50; i++ {
+				e = replaceReceiver(dest, b)
+				if e == nil {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			if e != nil {
+				// The old executable remains intact when replacement fails.
+				if !pingSSH(token, signer.PublicKey()) && len(old) > 0 {
+					c := cmd(dest, "--background")
+					if c.Start() == nil {
+						_ = c.Process.Release()
+					}
+				}
 				return fmt.Errorf("No se pudo actualizar NativeDrop. Detén la versión anterior: %w", e)
 			}
 		}
@@ -292,11 +327,26 @@ func run() error {
 			return fmt.Errorf("No se pudo iniciar NativeDrop. Revisa el puerto %d o el registro startup.log.", bridge.Port)
 		}
 	}
-	payload, e := json.Marshal(map[string]string{"h": ip.String(), "k": token})
+	payload, e := json.Marshal(map[string]string{"h": bridge.DiscoveryName(signer.PublicKey().Marshal()) + ".local", "k": token})
 	if e != nil {
 		return e
 	}
-	choice, e := nativeDialog(root, string(payload), ssh.FingerprintSHA256(signer.PublicKey()), false, false)
+	// Direct pairing is available when multicast is blocked or the older
+	// shortcut is still installed. Prefer the active default-route address.
+	var alternatives []string
+	nets, preferred := addresses()
+	seen := map[string]bool{}
+	for _, ip := range append([]net.IP{preferred}, discoveryIPs(nets)...) {
+		if ip == nil || !ip.IsPrivate() || ip.To4() == nil || seen[ip.String()] {
+			continue
+		}
+		seen[ip.String()] = true
+		direct, err := json.Marshal(map[string]string{"h": ip.String(), "k": token})
+		if err == nil {
+			alternatives = append(alternatives, string(direct))
+		}
+	}
+	choice, e := nativeDialog(root, string(payload), ssh.FingerprintSHA256(signer.PublicKey())+"\n"+ssh.FingerprintLegacyMD5(signer.PublicKey()), false, false, alternatives...)
 	if e != nil {
 		return e
 	}

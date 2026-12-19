@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"nativedrop/internal/qr"
 	"runtime"
@@ -50,6 +51,30 @@ type buttonDef struct {
 }
 
 var matrix [qr.N][qr.N]bool
+var pairingPayloads []string
+var pairingIndex int
+var pairingLabel string
+
+func showPairing(index int) error {
+	m, err := qr.Encode(pairingPayloads[index])
+	if err != nil {
+		return err
+	}
+	var data struct {
+		Host string `json:"h"`
+	}
+	if err := json.Unmarshal([]byte(pairingPayloads[index]), &data); err != nil {
+		return err
+	}
+	matrix, pairingIndex = m, index
+	if index == 0 {
+		pairingLabel = "Conexión automática"
+	} else {
+		pairingLabel = "Directa: " + data.Host
+	}
+	return nil
+}
+
 var chosen int
 var dpi = 96
 var welcome, preview bool
@@ -169,6 +194,7 @@ func render(dc uintptr) {
 		}
 	}
 	gdi.NewProc("DeleteObject").Call(b)
+	label(dc, 28, 314, 244, 24, pairingLabel, 12, 400, muted)
 	label(dc, 268, 110, 264, 24, "En tu iPhone", 16, 600, navy)
 	label(dc, 268, 142, 264, 20, "1. Abre NativeDrop por primera vez.", 13, 400, navy)
 	label(dc, 268, 170, 264, 20, "2. Escanea el código de esta ventana.", 13, 400, navy)
@@ -259,6 +285,13 @@ func uiProc(hwnd, message, wp, lp uintptr) uintptr {
 			a := ptr("Confirma que la huella que muestra iOS coincide con la de este equipo antes de aceptar.\n\n" + fingerprint)
 			u.NewProc("MessageBoxW").Call(hwnd, a, ptr("Verificar identidad"), 0x40)
 			return 0
+		case 106:
+			if len(pairingPayloads) > 1 {
+				if err := showPairing((pairingIndex + 1) % len(pairingPayloads)); err == nil {
+					u.NewProc("InvalidateRect").Call(hwnd, 0, 1)
+				}
+			}
+			return 0
 		case 102:
 			chosen = 10
 		case 103:
@@ -282,7 +315,7 @@ func uiProc(hwnd, message, wp, lp uintptr) uintptr {
 	r, _, _ := u.NewProc("DefWindowProcW").Call(hwnd, message, wp, lp)
 	return r
 }
-func nativeDialog(root, payload, fp string, first, demo bool) (int, error) {
+func nativeDialog(root, payload, fp string, first, demo bool, alternatives ...string) (int, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	welcome, preview, fingerprint = first, demo, fp
@@ -295,9 +328,8 @@ func nativeDialog(root, payload, fp string, first, demo bool) (int, error) {
 		}
 	}
 	if !first {
-		var err error
-		matrix, err = qr.Encode(payload)
-		if err != nil {
+		pairingPayloads = append([]string{payload}, alternatives...)
+		if err := showPairing(0); err != nil {
 			return 0, err
 		}
 	}
@@ -305,6 +337,9 @@ func nativeDialog(root, payload, fp string, first, demo bool) (int, error) {
 		buttons = []buttonDef{{103, 354, 361, 74, 32, "Salir", false, 0}, {105, 436, 361, 96, 32, "Comenzar", true, 0}}
 	} else {
 		buttons = []buttonDef{{101, 264, 268, 142, 26, "Verificar identidad", false, 0}, {102, 24, 361, 150, 32, "Iniciar con Windows", false, 0}, {104, 384, 361, 70, 32, "Detener", false, 0}, {103, 462, 361, 70, 32, "Cerrar", true, 0}}
+	}
+	if !first && len(pairingPayloads) > 1 {
+		buttons = append(buttons, buttonDef{106, 264, 304, 218, 30, "Cambiar conexión", false, 0})
 	}
 	instance, _, _ := k.NewProc("GetModuleHandleW").Call(0)
 	className, _ := syscall.UTF16PtrFromString("NativeDropV3")

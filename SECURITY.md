@@ -6,7 +6,7 @@ NativeDrop is intended for trusted private local networks. Do not expose the rec
 
 - SSH encryption uses Go's SSH implementation. NativeDrop does not expose an HTTP server or install a system SSH service.
 - A persistent ECDSA host key and random 128-bit pairing secret are protected on Windows by user-scoped DPAPI.
-- The QR code contains the local address and pairing secret. Keep it and the iOS pairing file private.
+- The QR code contains the local hostname or direct private IP address and pairing secret. Multicast DNS publishes public connection information only; it is not a substitute for SSH identity verification. Keep it and the iOS pairing file private.
 - The server accepts only the NativeDrop user and fixed transfer operations. Shells, arbitrary commands, PTYs, subsystems and forwarding are rejected.
 - Private local IPv4 subnet restrictions, request size limits, filename validation and clipboard serialization constrain access.
 
